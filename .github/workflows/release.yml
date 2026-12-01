@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（x.y.z，不填则从 tag 名推导）'
+        required: false
+      tag:
+        description: '已存在的发行标签。留空时使用触发 ref。'
+        required: false
+      dry_run:
+        description: '只构建/测试/打包，不创建 Release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/*.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Build
+        run: dotnet build DiskSense.slnx --nologo -v minimal
+
+      - name: Test
+        run: |
+          New-Item -ItemType Directory -Force dist/testresults | Out-Null
+          dotnet test tests/DiskSense.Core.Tests/DiskSense.Core.Tests.csproj `
+            --no-build --nologo -v minimal `
+            --blame-hang --blame-hang-timeout 150S `
+            --logger "trx;LogFileName=release.trx" `
+            --results-directory dist/testresults
+        shell: pwsh
+
+      - name: Publish
+        run: pwsh -NoProfile -File tools/publish.ps1
+        shell: pwsh
+
+      - name: Pack
+        run: |
+          $tag = if ($env:REQUESTED_TAG) { $env:REQUESTED_TAG } else { $env:GITHUB_REF_NAME }
+          $version = if ($env:REQUESTED_VERSION) { $env:REQUESTED_VERSION } else { $tag.TrimStart('v') }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号不是 x.y.z: $version" }
+          $projectVersion = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).
+            SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+          if ($version -ne $projectVersion) { throw "发行版本与源码版本不一致" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = Join-Path $PWD "dist/DiskSense-$version-win-x64.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory(
+            (Join-Path $PWD 'publish'), $zip,
+            [IO.Compression.CompressionLevel]::Optimal, $true)
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "ZIP=$zip" >> $env:GITHUB_ENV
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+
+      - name: Ensure Inno Setup
+        run: |
+          $candidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe',
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+          )
+          if (-not ($candidates | Where-Object { Test-Path -LiteralPath $_ })) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw '安装 Inno Setup 失败' }
+          }
+        shell: pwsh
+
+      - name: Build installer
+        run: |
+          pwsh -NoProfile -File tools/build-installer.ps1 -SkipPublish -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
+          $installer = Join-Path $PWD "dist/DiskSense-$env:VERSION-setup.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成: $installer" }
+          "INSTALLER=$installer" >> $env:GITHUB_ENV
+        shell: pwsh
+
+      - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
+        run: |
+          $tag = $env:REQUESTED_TAG
+          if (-not $tag) { $tag = $env:GITHUB_REF_NAME }
+          if ($tag -cne "v$env:VERSION") { throw "发行标签与源码版本不一致: $tag" }
+          $assets = @($env:ZIP, $env:INSTALLER)
+          & gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $have = & gh release view $tag --json assets --jq '.assets[].name'
+            foreach ($asset in $assets) {
+              if ($have -notcontains (Split-Path -Leaf $asset)) {
+                gh release upload $tag $asset --clobber
+                if ($LASTEXITCODE -ne 0) { throw "上传资产失败: $asset" }
+              }
+            }
+            Write-Host "Release 已存在，跳过创建: $tag"
+            exit 0
+          }
+          & gh release create $tag @assets --title "DiskSense $env:VERSION" --generate-notes --verify-tag
+          if ($LASTEXITCODE -ne 0) {
+            # 本地 release.ps1 与本工作流可能同时创建，输的一方确认已存在即可
+            & gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) { Write-Host "Release 已由另一路径创建: $tag"; exit 0 }
+            throw "gh release create 失败: $tag"
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        shell: pwsh

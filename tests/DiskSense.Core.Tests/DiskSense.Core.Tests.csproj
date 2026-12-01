@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!-- xunit v3 测试项目是可独立运行的 Exe；VSTest 通过 runner 适配器发现测试 -->
+    <OutputType>Exe</OutputType>
+    <!-- xUnit1051 只是建议把取消令牌换成 TestContext.Current.CancellationToken；
+         本项目测试均为本地同步 IO，取消由测试框架超时统一兜底，不逐个改调用签名 -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 测试栈固定版本、不做浮动：升级 runner 须同步 xunit 并跑全量回归 -->
+    <!-- mtp-off：保留 VSTest（Test SDK + runner）路径，避免 .NET 10 SDK 下 MTP 与 VSTest 双栈冲突 -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DiskSense.Core\DiskSense.Core.csproj" />
+    <None Include="..\..\rules\*.yaml" Link="rules\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

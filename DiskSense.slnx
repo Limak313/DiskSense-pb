@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DiskSense.App/DiskSense.App.csproj" />
+    <Project Path="src/DiskSense.Cli/DiskSense.Cli.csproj" />
+    <Project Path="src/DiskSense.Core/DiskSense.Core.csproj" />
+    <Project Path="src/DiskSense.ElevatedHelper/DiskSense.ElevatedHelper.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DiskSense.Core.Tests/DiskSense.Core.Tests.csproj" />
+  </Folder>
+</Solution>

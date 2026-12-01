@@ -1,0 +1,755 @@
+<Window x:Class="DiskSense.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:DiskSense.App.Controls"
+        Title="DiskSense — 磁盘占用分析与清理"
+        Icon="app.ico"
+        Width="1180" Height="740"
+        WindowStartupLocation="CenterScreen"
+        Background="#F5F6F8"
+        FontSize="13">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#A5B8F0"/>
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#1D4ED8"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="BorderBrush" Value="#D1D5DB"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="DirectoryMeasureButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Foreground" Value="#1D4ED8"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="#4B5563"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- 顶栏 -->
+        <Border DockPanel.Dock="Top" Background="White" Padding="16,10"
+                BorderBrush="#E5E7EB" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="DiskSense" FontSize="18" FontWeight="Bold"
+                           Foreground="#111827" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBlock Text="磁盘占用分析与清理" FontSize="12" Foreground="#9CA3AF"
+                           VerticalAlignment="Bottom" Margin="0,0,24,2"/>
+                <ComboBox Width="230" ItemsSource="{Binding Volumes}"
+                          SelectedItem="{Binding SelectedVolume}"
+                          VerticalContentAlignment="Center">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock>
+                                <Run Text="{Binding Name, Mode=OneWay}"/>
+                                <Run Text="{Binding Label, Mode=OneWay}" Foreground="#6B7280"/>
+                                <Run Text="{Binding SizeTextOfTotal, Mode=OneWay, FallbackValue=''}" Foreground="#9CA3AF"/>
+                            </TextBlock>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Content="扫描" Style="{StaticResource PrimaryButton}"
+                        Command="{Binding ScanCommand}" Margin="10,0,0,0"/>
+                <Button Content="取消" Style="{StaticResource GhostButton}"
+                        Command="{Binding CancelScanCommand}" Margin="8,0,0,0"/>
+                <Button Content="载入快照" Style="{StaticResource GhostButton}"
+                        Command="{Binding LoadSnapshotCommand}" Margin="8,0,0,0"
+                        Visibility="{Binding HasSnapshotHint, Converter={StaticResource BoolToVis}}"
+                        ToolTip="{Binding SnapshotHint}"/>
+                <Button Content="强制全量" Style="{StaticResource GhostButton}"
+                        Command="{Binding ForceFullScanCommand}" Margin="8,0,0,0"
+                        ToolTip="完整重扫所选卷，复核增量扫描可能漏掉的文件变化"/>
+                <TextBlock Text="{Binding StatusText}" Margin="18,0,0,0"
+                           VerticalAlignment="Center" Foreground="#4B5563"/>
+                <Button Content="{Binding UpdateButtonText}" Style="{StaticResource GhostButton}"
+                        Command="{Binding OpenUpdatePageCommand}" Margin="12,0,0,0"
+                        AutomationProperties.AutomationId="UpdateAvailableButton"
+                        Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVis}}"
+                        ToolTip="打开 GitHub Release 页面（不自动下载）"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 状态栏 -->
+        <StatusBar DockPanel.Dock="Bottom" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0">
+            <StatusBarItem>
+                <TextBlock Text="{Binding ScanSummary}" ToolTip="{Binding ScanDetail}" Foreground="#4B5563"/>
+            </StatusBarItem>
+            <StatusBarItem>
+                <TextBlock Text="{Binding SnapshotHint}" Foreground="#6B7280"/>
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right">
+                <TextBlock Text="{Binding CleanSummary}" Foreground="#059669"/>
+            </StatusBarItem>
+        </StatusBar>
+
+        <TabControl Margin="12" Background="Transparent">
+            <!-- 清理建议 -->
+            <TabItem Header="清理建议">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="4,10,4,4">
+                        <Button Content="仅勾选可回收安全项" Style="{StaticResource GhostButton}"
+                                Command="{Binding ToggleSafeCommand}"/>
+                        <Button Content="清理勾选项…" Style="{StaticResource PrimaryButton}"
+                                Command="{Binding CleanSelectedCommand}" Margin="10,0,0,0"/>
+                        <Button Content="{Binding RetryFailuresText}" Style="{StaticResource GhostButton}"
+                                Command="{Binding RetryFailedCleanupCommand}" Margin="10,0,0,0"
+                                IsEnabled="{Binding HasCleanupFailures}"
+                                ToolTip="只重试上次记录的失败路径"/>
+                        <TextBlock Text="永久删除和清空回收站需手动勾选"
+                                   VerticalAlignment="Center" Margin="16,0,0,0"
+                                   Foreground="#9CA3AF" FontSize="12"/>
+                    </StackPanel>
+
+                    <!-- 上次清理未删除的明细：只在有可重试失败项时出现，先看清楚再决定修哪个 -->
+                    <Border DockPanel.Dock="Bottom" Margin="4,6,4,0" Padding="8,6"
+                            Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1"
+                            CornerRadius="4" MaxHeight="240"
+                            Visibility="{Binding HasAnyCleanupFailure, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding CleanupFailureHeader}" FontWeight="SemiBold"
+                                               Foreground="#B91C1C" VerticalAlignment="Center"/>
+                                    <Button Content="复制全部路径" Style="{StaticResource GhostButton}"
+                                            Command="{Binding CopyAllFailurePathsCommand}"
+                                            Margin="12,0,0,0" Padding="8,2" FontSize="12"/>
+                                    <Button Content="导出 CSV" Style="{StaticResource GhostButton}"
+                                            Command="{Binding ExportFailuresCsvCommand}"
+                                            Margin="8,0,0,0" Padding="8,2" FontSize="12"
+                                            ToolTip="导出到审计目录（UTF-8 BOM，Excel 直接打开）"/>
+                                    <TextBlock Text="关掉占用它的程序后可点这一行的「重试」，或点「重试失败项」全部重试"
+                                               Foreground="#B91C1C" FontSize="12" Margin="12,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding CleanupFailureExportHint}" FontSize="11"
+                                           Foreground="#6B7280" Margin="0,4,0,0"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding CleanupFailureExportHint}"/>
+                            </StackPanel>
+                            <DataGrid ItemsSource="{Binding CleanupFailures}" AutoGenerateColumns="False"
+                                      IsReadOnly="True" HeadersVisibility="Column" BorderThickness="0"
+                                      Background="Transparent" RowBackground="Transparent"
+                                      GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
+                                      SelectionMode="Single"
+                                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="路径" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding DisplayPath}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Path}" VerticalAlignment="Center"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="原因" Binding="{Binding ReasonText}" Width="320"/>
+                                    <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="90"/>
+                                    <DataGridTemplateColumn Header="" Width="60">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="复制" Style="{StaticResource GhostButton}"
+                                                        Padding="6,0" FontSize="11"
+                                                        Command="{Binding DataContext.CopyFailurePathCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Path}"
+                                                        ToolTip="复制这一行的完整路径"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="" Width="60">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="重试" Style="{StaticResource GhostButton}"
+                                                        Padding="6,0" FontSize="11"
+                                                        Command="{Binding DataContext.RetryFailureRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Path}"
+                                                        IsEnabled="{Binding Retryable}"
+                                                        ToolTip="只重试这一条；仍失败会更新上面的原因"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                    <ListBox ItemsSource="{Binding Suggestions}" BorderBrush="#E5E7EB"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             PreviewMouseDown="OnListBackgroundMouseDown"
+                             Background="White">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="6,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <CheckBox IsChecked="{Binding IsChosen, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEnabled="{Binding Executable}"
+                                              VerticalAlignment="Top" Margin="0,2">
+                                        <CheckBox.Style>
+                                            <Style TargetType="CheckBox">
+                                                <Style.Triggers>
+                                                    <!-- PerFile 规则改为在文件明细里逐个勾选 -->
+                                                    <DataTrigger Binding="{Binding IsPerFile}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </CheckBox.Style>
+                                    </CheckBox>
+
+                                    <StackPanel Grid.Column="1" Margin="10,0,14,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14"/>
+                                            <Border CornerRadius="3" Padding="6,1" Margin="10,1,0,0"
+                                                    VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#D1FAE5"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RiskText}" Value="谨慎">
+                                                                <Setter Property="Background" Value="#FEF3C7"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding RiskText}" Value="高危">
+                                                                <Setter Property="Background" Value="#FEE2E2"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding RiskText}" FontSize="11" Foreground="#374151"/>
+                                            </Border>
+                                            <TextBlock FontSize="11" Foreground="#6B7280" Margin="10,2,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding MethodText, Mode=OneWay}"/>
+                                            <TextBlock FontSize="11" Foreground="#D97706" Margin="10,2,0,0"
+                                                       VerticalAlignment="Center" Text="· 需管理员"
+                                                       Visibility="{Binding Rule.RequiresAdmin, Converter={StaticResource BoolToVis}}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
+                                                   Foreground="#6B7280" FontSize="12" Margin="0,4,0,0"/>
+                                        <Expander Header="{Binding FilesHeaderText}" Margin="0,6,0,0"
+                                                  Visibility="{Binding IsPerFile, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl ItemsSource="{Binding Files}" Margin="14,4,0,4">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="80"/>
+                                                                <ColumnDefinition Width="90"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <CheckBox IsChecked="{Binding IsChosen, UpdateSourceTrigger=PropertyChanged}"
+                                                                      VerticalAlignment="Center"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="6,0,8,0"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding SizeText}"
+                                                                       TextAlignment="Right" Foreground="#059669"/>
+                                                            <TextBlock Grid.Column="3" Text="{Binding ModifiedText}"
+                                                                       TextAlignment="Right" Foreground="#9CA3AF" FontSize="11"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Expander>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Top" MinWidth="110"
+                                                HorizontalAlignment="Right">
+                                        <TextBlock FontSize="15" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Right" Text="{Binding SizeText}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#059669"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                            <Setter Property="Foreground" Value="White"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding FilesText}" FontSize="11" Foreground="#9CA3AF"
+                                                   HorizontalAlignment="Right"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 空间分析 -->
+            <TabItem Header="空间分析">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,8">
+                        <TextBlock Text="按类别归因" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,8"/>
+                        <ItemsControl ItemsSource="{Binding CategoryRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,3" >
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="90"/>
+                                            <ColumnDefinition Width="100"/>
+                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" TextAlignment="Right"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding PercentText}" TextAlignment="Right" Foreground="#6B7280"/>
+                                        <Border Grid.Column="3" Background="#E5E7EB" Height="14" CornerRadius="3" Margin="12,0,24,0">
+                                            <Border Background="#2563EB" CornerRadius="3"
+                                                    Width="{Binding BarWidth}" HorizontalAlignment="Left"/>
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <UniformGrid Columns="2" Margin="0,16,0,0">
+                            <GroupBox Header="个人目录 Top 15" Margin="0,0,6,0" Padding="6">
+                                <Grid>
+                                    <ListBox x:Name="PersonalDirsList" ItemsSource="{Binding PersonalDirs}" BorderThickness="0"
+                                             PreviewMouseDown="OnListBackgroundMouseDown">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="90"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" TextAlignment="Right">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                                        <Setter Property="Foreground" Value="White"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="本卷未发现个人已知目录（桌面/文档/下载等通常位于系统盘）"
+                                               IsHitTestVisible="False" TextWrapping="Wrap" TextAlignment="Center"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="#9CA3AF" Margin="20,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Items.Count, ElementName=PersonalDirsList}" Value="0">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </GroupBox>
+                            <GroupBox Header="个人大文件 Top 15" Margin="6,0,0,0" Padding="6">
+                                <Grid>
+                                    <ListBox x:Name="PersonalFilesList" ItemsSource="{Binding PersonalFiles}" BorderThickness="0"
+                                             PreviewMouseDown="OnListBackgroundMouseDown">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="90"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" TextAlignment="Right">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                                        <Setter Property="Foreground" Value="White"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="本卷未发现 ≥64MB 的大文件明细"
+                                               IsHitTestVisible="False" TextWrapping="Wrap" TextAlignment="Center"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="#9CA3AF" Margin="20,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Items.Count, ElementName=PersonalFilesList}" Value="0">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </GroupBox>
+                        </UniformGrid>
+
+                        <GroupBox Header="应用体积归因 Top 20（实测体积 / 注册表估值）" Margin="0,16,0,0" Padding="6">
+                            <DataGrid ItemsSource="{Binding Apps}" AutoGenerateColumns="False"
+                                      IsReadOnly="True" HeadersVisibility="Column"
+                                      BorderThickness="0" Background="Transparent"
+                                      RowBackground="Transparent" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#F3F4F6">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="应用" Binding="{Binding Name}" Width="420"/>
+                                    <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="150"/>
+                                    <DataGridTextColumn Header="体积" Binding="{Binding BytesText}" Width="100"/>
+                                    <DataGridTextColumn Header="来源" Binding="{Binding SourceText}" Width="120"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 空间地图（treemap）：面积按占用大小等比铺满，颜色按类别归因 -->
+            <TabItem Header="空间地图">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E5E7EB"
+                            BorderThickness="0,0,0,1" Padding="10,8">
+                        <DockPanel>
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                                <Button Content="上一级" Style="{StaticResource GhostButton}"
+                                        Command="{Binding TreemapUpCommand}"
+                                        IsEnabled="{Binding CanTreemapUp}"
+                                        ToolTip="回到当前目录的父目录"/>
+                                <Button Content="回到卷根" Style="{StaticResource GhostButton}"
+                                        Command="{Binding TreemapResetCommand}" Margin="8,0,0,0"/>
+                                <Button Content="核查实际占用" Click="OnMeasureTreemapDirectory" Margin="8,0,0,0"
+                                        AutomationProperties.AutomationId="MeasureTreemapDirectory">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource DirectoryMeasureButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding TreemapFocus}" Value="{x:Null}">
+                                                    <Setter Property="IsEnabled" Value="False"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding TreemapSummary}" Margin="14,0,0,0"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding TreemapSummary}"
+                                       MaxWidth="360" VerticalAlignment="Center" Foreground="#4B5563" FontSize="12"/>
+                            <TextBlock Text="{Binding TreemapPathText}" Margin="14,0,0,0" VerticalAlignment="Center"
+                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding TreemapPathText}"/>
+                        </DockPanel>
+                    </Border>
+                    <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E5E7EB"
+                            BorderThickness="0,1,0,0" Padding="10,4">
+                        <TextBlock FontSize="11" Foreground="#9CA3AF"
+                                   Text="面积 = 估算占用　·　颜色：系统文件 / 应用数据 / 个人文件 / 开发缓存 / 其他　·　小目录折叠为「其他」块"/>
+                    </Border>
+                    <controls:TreemapView x:Name="TreemapMap" Cells="{Binding TreemapCells}"
+                                          CellActivated="OnTreemapCellActivated"
+                                          CellContextRequested="OnTreemapCellContextRequested" Margin="10"/>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 目录树 -->
+            <TabItem Header="目录树">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E5E7EB"
+                            BorderThickness="1,1,1,0" Padding="10,8">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Left" Content="核查实际占用" Click="OnMeasureTreeDirectory"
+                                    AutomationProperties.AutomationId="MeasureTreeDirectory"
+                                    ToolTip="核查当前选中的目录" ToolTipService.ShowOnDisabled="True">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource DirectoryMeasureButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedItem.AllocationPath, ElementName=DirectoryTree, FallbackValue={x:Null}}" Value="{x:Null}">
+                                                <Setter Property="IsEnabled" Value="False"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <TextBlock Text="{Binding SelectedItem.AllocationPath, ElementName=DirectoryTree}"
+                                       ToolTip="{Binding SelectedItem.AllocationPath, ElementName=DirectoryTree}"
+                                       Margin="14,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Border>
+                <TreeView x:Name="DirectoryTree" ItemsSource="{Binding TreeRoots}"
+                          TreeViewItem.Expanded="OnTreeItemExpanded"
+                          PreviewMouseDown="OnTreeBackgroundMouseDown"
+                          VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem">
+                            <Setter Property="IsExpanded" Value="False"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
+                    <TreeView.ItemTemplate>
+                        <HierarchicalDataTemplate ItemsSource="{Binding DisplayChildren}">
+                            <StackPanel Orientation="Horizontal" Margin="0,1">
+                                <TextBlock Text="{Binding Name}"/>
+                                <TextBlock Text="{Binding SizeText}" Margin="14,0,0,0" MinWidth="80">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="#1D4ED8"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding Flags}" Margin="10,0,0,0" FontSize="11">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="#D97706"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </HierarchicalDataTemplate>
+                    </TreeView.ItemTemplate>
+                </TreeView>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 快照管理（v1.1） -->
+            <TabItem Header="快照管理">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,4,4,10">
+                        <Button Content="刷新" Style="{StaticResource GhostButton}"
+                                Command="{Binding RefreshSnapshotsCommand}"/>
+                        <Button Content="载入选中" Style="{StaticResource PrimaryButton}"
+                                Command="{Binding LoadSelectedSnapshotCommand}" Margin="10,0,0,0"/>
+                        <Button Content="删除选中…" Style="{StaticResource GhostButton}"
+                                Command="{Binding DeleteSelectedSnapshotCommand}" Margin="8,0,0,0"/>
+                        <Button Content="清理旧份（每卷 8）…" Style="{StaticResource GhostButton}"
+                                Command="{Binding PruneSnapshotsCommand}" Margin="8,0,0,0"/>
+                        <TextBlock Text="{Binding SnapshotPageSummary}" VerticalAlignment="Center"
+                                   Margin="16,0,0,0" Foreground="#6B7280" FontSize="12"/>
+                    </StackPanel>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="2*" MinHeight="90"/>
+                            <RowDefinition Height="5"/>
+                            <RowDefinition Height="3*" MinHeight="200"/>
+                        </Grid.RowDefinitions>
+                    <DataGrid ItemsSource="{Binding Snapshots}"
+                              SelectedItem="{Binding SelectedSnapshot}"
+                              AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              BorderBrush="#E5E7EB" BorderThickness="1" Background="White"
+                              RowHeight="26" EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="ID" Binding="{Binding IdText}" Width="70"/>
+                            <DataGridTextColumn Header="创建" Binding="{Binding CreatedText}" Width="140"/>
+                            <DataGridTextColumn Header="类型" Binding="{Binding KindText}" Width="150"/>
+                            <DataGridTextColumn Header="根路径" Binding="{Binding RootPath}" Width="180"/>
+                            <DataGridTextColumn Header="估算占用" Binding="{Binding SizeText}" Width="100"/>
+                            <DataGridTextColumn Header="文件" Binding="{Binding FilesText}" Width="100"/>
+                            <DataGridTextColumn Header="目录" Binding="{Binding DirsText}" Width="90"/>
+                            <DataGridTextColumn Header="链深" Binding="{Binding ChainText}" Width="60"/>
+                            <DataGridTextColumn Header="语义版本" Binding="{Binding ScannerVersion}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <GridSplitter Grid.Row="1" Height="5" ResizeDirection="Rows"
+                                  HorizontalAlignment="Stretch" Background="#E5E7EB"/>
+                    <DockPanel Grid.Row="2" Margin="0,8,0,0">
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Label Content="对比选中行与" Target="{Binding ElementName=CompareSnapshotPicker}"
+                                   VerticalAlignment="Center" Padding="4,0,8,0"/>
+                            <ComboBox x:Name="CompareSnapshotPicker" Width="202" Height="29"
+                                      ItemsSource="{Binding SnapshotComparisonCandidates}"
+                                      SelectedItem="{Binding CompareWithSnapshot}" DisplayMemberPath="ComparisonLabel"
+                                      VerticalContentAlignment="Center"/>
+                            <Button Content="对比目录" Style="{StaticResource PrimaryButton}"
+                                    AutomationProperties.AutomationId="CompareSnapshotsButton"
+                                    Command="{Binding CompareSnapshotsCommand}" Margin="8,0,0,0"/>
+                            <Button Content="全量复核此卷" Style="{StaticResource GhostButton}"
+                                    Command="{Binding VerifyComparedVolumeCommand}" Margin="8,0,0,0"
+                                    Visibility="{Binding HasSnapshotComparison, Converter={StaticResource BoolToVis}}"/>
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding SnapshotComparisonStatus}"
+                                   AutomationProperties.AutomationId="SnapshotComparisonStatus"
+                                   Foreground="#4B5563" TextWrapping="Wrap" Margin="4,0,4,6"/>
+                        <DockPanel Visibility="{Binding HasSnapshotComparison, Converter={StaticResource BoolToVis}}">
+                            <StackPanel DockPanel.Dock="Top" Margin="4,0,4,6">
+                                <TextBlock Text="{Binding SnapshotComparisonDisplay.Period}" Foreground="#4B5563"/>
+                                <TextBlock Text="{Binding SnapshotComparisonDisplay.Warnings}"
+                                           Foreground="#B45309" TextWrapping="Wrap" Margin="0,3,0,2"
+                                           Visibility="{Binding SnapshotComparisonDisplay.HasWarnings, Converter={StaticResource BoolToVis}}"
+                                           AutomationProperties.AutomationId="SnapshotComparisonWarnings"/>
+                                <DockPanel Margin="0,6,0,1">
+                                    <Button Content="上一级" DockPanel.Dock="Left" Padding="8,3"
+                                            Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                                            IsEnabled="{Binding SnapshotComparisonDisplay.CanGoUp}"
+                                            Command="{Binding OpenComparedDirectoryCommand}"
+                                            CommandParameter="{Binding SnapshotComparisonDisplay.ParentKey}"/>
+                                    <TextBlock Text="{Binding SnapshotComparisonDisplay.Scope}"
+                                               ToolTip="{Binding SnapshotComparisonDisplay.Scope}" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding SnapshotComparisonDisplay.Summary}" Foreground="#374151"/>
+                            </StackPanel>
+                            <DataGrid ItemsSource="{Binding SnapshotComparisonDisplay.Rows}"
+                                      AutomationProperties.AutomationId="SnapshotComparisonGrid"
+                                      AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                      CanUserSortColumns="False" HeadersVisibility="Column"
+                                      GridLinesVisibility="Horizontal" EnableRowVirtualization="True" RowHeight="27">
+                                <DataGrid.Resources>
+                                    <Style x:Key="SnapshotCompareSize" TargetType="TextBlock">
+                                        <Setter Property="TextAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0,8,0"/>
+                                    </Style>
+                                </DataGrid.Resources>
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="目录（含子目录）" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Command="{Binding DataContext.OpenComparedDirectoryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Key}" ToolTip="{Binding Path}"
+                                                        Style="{StaticResource GhostButton}" Padding="4,1"
+                                                        HorizontalContentAlignment="Left">
+                                                    <TextBlock Text="{Binding DisplayPath}" TextTrimming="CharacterEllipsis"
+                                                               Foreground="#1D4ED8"/>
+                                                </Button>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="原估算占用" Binding="{Binding BeforeText}" Width="116"
+                                                        ElementStyle="{StaticResource SnapshotCompareSize}"/>
+                                    <DataGridTextColumn Header="现估算占用" Binding="{Binding AfterText}" Width="116"
+                                                        ElementStyle="{StaticResource SnapshotCompareSize}"/>
+                                    <DataGridTextColumn Header="净变化" Binding="{Binding DeltaText}" Width="100"
+                                                        ElementStyle="{StaticResource SnapshotCompareSize}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </DockPanel>
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 设置（迭代 3 C1） -->
+            <TabItem Header="设置">
+                <Grid Margin="24,16" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel>
+                        <TextBlock Text="扫描与快照" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="#111827" Margin="0,0,0,12"/>
+
+                        <CheckBox Content="扫描完成后自动保存快照" IsChecked="{Binding AutoSnapshotEnabled}"
+                                  Margin="0,0,0,10"/>
+
+                        <CheckBox Content="优先使用增量重扫" IsChecked="{Binding IncrementalRescanEnabled}"
+                                  ToolTip="没有合格快照时自动进行全量扫描。" Margin="0,0,0,10"/>
+
+                        <CheckBox Content="全量扫描时收集逐文件流水" IsChecked="{Binding CollectFileRecordsEnabled}"
+                                  ToolTip="关闭后，新快照无法用作增量重扫的基底。" Margin="0,0,0,12"/>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,16">
+                            <TextBlock Text="增量目录 mtime 容差" VerticalAlignment="Center"/>
+                            <TextBox Width="90" Margin="12,0,8,0" Padding="6,4"
+                                     VerticalContentAlignment="Center"
+                                     Text="{Binding MtimeToleranceMs, UpdateSourceTrigger=LostFocus}"/>
+                            <TextBlock Text="毫秒（10–2000，默认 50）" VerticalAlignment="Center" Foreground="#4B5563"/>
+                        </StackPanel>
+
+                        <CheckBox Content="启动时检查新版本"
+                                  AutomationProperties.AutomationId="CheckUpdatesOnStartup"
+                                  IsChecked="{Binding CheckUpdatesOnStartupEnabled}"
+                                  ToolTip="发现新版本时显示提示，不自动下载。" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="检查更新" Style="{StaticResource GhostButton}"
+                                    AutomationProperties.AutomationId="CheckUpdateButton"
+                                    Command="{Binding CheckUpdateCommand}"/>
+                            <Grid Margin="12,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CurrentVersionText}" Foreground="#4B5563">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding UpdateCheckStatus}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding UpdateCheckStatus}" Foreground="#4B5563"
+                                           AutomationProperties.AutomationId="UpdateCheckStatus"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                            <Button Content="保存设置" Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding SaveSettingsCommand}"/>
+                            <Button Content="恢复默认" Style="{StaticResource GhostButton}"
+                                    Command="{Binding ResetSettingsCommand}" Margin="10,0,0,0"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding SettingsLoadWarning}" Foreground="#B91C1C"
+                                   TextWrapping="Wrap" Margin="0,10,0,0"/>
+                        <TextBlock Text="{Binding SettingsStatus}" Foreground="{Binding SettingsStatusBrush}"
+                                   TextWrapping="Wrap" Margin="0,8,0,18"/>
+                    </StackPanel>
+
+                    <Separator Grid.Row="1" Margin="0,0,0,16"/>
+
+                    <StackPanel Grid.Row="2">
+                        <TextBlock Text="数据位置" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="#111827" Margin="0,0,0,10"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="打开设置文件" Style="{StaticResource GhostButton}"
+                                    Command="{Binding OpenSettingsFileCommand}" ToolTip="{Binding SettingsFilePath}"
+                                    AutomationProperties.HelpText="{Binding SettingsFilePath}"/>
+                            <Button Content="打开审计目录" Style="{StaticResource GhostButton}"
+                                    Command="{Binding OpenAuditDirectoryCommand}" ToolTip="{Binding AuditDirectory}"
+                                    AutomationProperties.HelpText="{Binding AuditDirectory}"
+                                    Margin="10,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- 提权规则内置于 Core。助手校验管道两端身份后，只执行已批准的动作 ID。 -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiskSense.Core\DiskSense.Core.csproj" />
+  </ItemGroup>
+
+</Project>

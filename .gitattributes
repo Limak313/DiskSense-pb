@@ -1,0 +1,13 @@
+# 统一换行：文本按内容判定，仓库内一律 LF；Windows 脚本保持 CRLF 以免被 cmd 误读
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.slnx text eol=crlf
+
+# 二进制，别做行尾/文本转换
+*.png binary
+*.ico binary
+*.jpg binary
+*.db binary
+*.pdb binary

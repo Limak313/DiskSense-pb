@@ -1,0 +1,179 @@
+# DiskSense 常用清理规则；默认批量清理只选可移入回收站的安全级规则
+# action: delete-recycle(移入回收站) | delete-permanent(永久删除，仅缓存类) | empty-recycle-bin | command
+- id: user-temp
+  title: 用户临时文件
+  category: safe
+  action: delete-recycle
+  description: 用户目录下的 TEMP 文件夹（%LOCALAPPDATA%\Temp）中的临时文件
+  why: TEMP 目录按设计就是临时存放，正常情况下没有程序依赖其中的旧文件
+  recover: 移入回收站后可还原；若担心，可先在资源管理器浏览该目录确认
+  targets:
+    - { path: '%LOCALAPPDATA%\Temp', mode: contents }
+
+- id: windows-temp
+  title: 系统临时文件
+  category: safe
+  action: delete-recycle
+  requiresAdmin: true
+  description: Windows 目录下的系统级 TEMP（%SystemRoot%\Temp）
+  why: 同用户 TEMP，系统级临时目录中的旧文件可安全移除
+  recover: 移入回收站后可还原
+  targets:
+    - { path: '%SystemRoot%\Temp', mode: contents }
+
+- id: empty-recycle-bin
+  title: 清空回收站
+  category: cautious
+  action: empty-recycle-bin
+  description: 各卷回收站中已删除但未释放空间的文件
+  why: 回收站中的文件本来就已删除，清空只是真正释放空间
+  recover: 无。清空后不可恢复——请确认回收站中没有还需要的东西
+  targets: []
+
+- id: wer-reports
+  title: Windows 错误报告队列
+  category: safe
+  action: delete-permanent
+  requiresAdmin: true
+  description: WER 已收集的错误报告（ReportArchive/ReportQueue）
+  why: 只是崩溃报告的存档，仅用于反馈给微软，删除不影响系统
+  recover: 无需恢复
+  targets:
+    - { path: '%ProgramData%\Microsoft\Windows\WER\ReportArchive', mode: contents }
+    - { path: '%ProgramData%\Microsoft\Windows\WER\ReportQueue', mode: contents }
+
+- id: crash-dumps-user
+  title: 应用崩溃转储（用户级）
+  category: safe
+  action: delete-permanent
+  description: '%LOCALAPPDATA%\CrashDumps 中的应用崩溃转储文件'
+  why: 崩溃转储只用于调试崩溃原因，日常使用不需要保留
+  recover: 无需恢复
+  targets:
+    - { path: '%LOCALAPPDATA%\CrashDumps', mode: contents }
+
+- id: crash-dumps-system
+  title: 系统崩溃转储
+  category: safe
+  action: delete-permanent
+  requiresAdmin: true
+  description: 系统蓝屏小转储（Minidump）与内核内存转储（MEMORY.DMP）
+  why: 仅用于分析蓝屏原因，旧转储可安全删除
+  recover: 无需恢复
+  targets:
+    - { path: '%SystemRoot%\Minidump', mode: contents }
+    - { path: '%SystemRoot%\MEMORY.DMP', mode: file }
+
+- id: thumbnail-cache
+  title: 缩略图缓存
+  category: safe
+  action: delete-permanent
+  description: 资源管理器为图片/视频生成的缩略图缓存数据库
+  why: 重新打开文件夹时会自动重建，删除只导致首次打开稍慢
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\Microsoft\Windows\Explorer', mode: contents }
+  exclude:
+    - '*.tmp'
+
+- id: directx-shader-cache
+  title: DirectX 着色器缓存
+  category: safe
+  action: delete-permanent
+  description: '%LOCALAPPDATA%\D3DSCache 中编译好的着色器缓存'
+  why: 游戏运行时会自动重新生成，删除只导致首次加载稍慢
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\D3DSCache', mode: contents }
+
+- id: nvidia-shader-cache
+  title: NVIDIA 着色器缓存
+  category: safe
+  action: delete-permanent
+  description: NVIDIA 显卡驱动保存的着色器缓存（DXCache/GLCache/NV_Cache）
+  why: 驱动会自动重建，删除只导致游戏首次加载稍慢
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\NVIDIA\DXCache', mode: contents }
+    - { path: '%LOCALAPPDATA%\NVIDIA\GLCache', mode: contents }
+    - { path: '%LOCALAPPDATA%\NVIDIA Corporation\NV_Cache', mode: contents }
+
+- id: chrome-cache
+  title: Chrome 浏览器缓存
+  category: safe
+  action: delete-permanent
+  browsers: [chrome]
+  description: Chrome 各 Profile 的网页缓存（Cache/Code Cache/GPUCache）
+  why: 纯网页缓存，浏览器会自动重建；书签、密码、历史不受影响
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\Google\Chrome\User Data\Default\Cache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Google\Chrome\User Data\Default\Code Cache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Google\Chrome\User Data\Default\GPUCache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Google\Chrome\User Data\Profile 1\Cache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Google\Chrome\User Data\Profile 1\Code Cache', mode: contents }
+
+- id: edge-cache
+  title: Edge 浏览器缓存
+  category: safe
+  action: delete-permanent
+  browsers: [msedge]
+  description: Edge 各 Profile 的网页缓存
+  why: 纯网页缓存，浏览器会自动重建；收藏、密码、历史不受影响
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache', mode: contents }
+    - { path: '%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache', mode: contents }
+
+- id: firefox-cache
+  title: Firefox 浏览器缓存
+  category: safe
+  action: delete-permanent
+  browsers: [firefox]
+  description: Firefox 各 Profile 的网页缓存（cache2）
+  why: 纯网页缓存，浏览器会自动重建
+  recover: 自动重建
+  targets:
+    - { path: '%LOCALAPPDATA%\Mozilla\Firefox\Profiles\*\cache2', mode: contents }
+
+- id: delivery-optimization
+  title: Windows 传递优化缓存
+  category: safe
+  action: delete-permanent
+  requiresAdmin: true
+  description: Windows Update 的 P2P 分发缓存（DeliveryOptimization）
+  why: 用于向局域网/互联网其他设备分发更新的缓存，可随时重建
+  recover: 自动重建
+  targets:
+    - { path: '%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache', mode: contents }
+
+- id: npm-cache
+  title: npm 包缓存
+  category: safe
+  action: delete-permanent
+  description: npm 的全局下载缓存（%LOCALAPPDATA%\npm-cache）
+  why: 包缓存，下次安装时会自动重新下载
+  recover: 自动重新下载
+  targets:
+    - { path: '%LOCALAPPDATA%\npm-cache', mode: contents }
+
+- id: pip-cache
+  title: pip 包缓存
+  category: safe
+  action: delete-permanent
+  description: Python pip 的下载/构建缓存
+  why: 包缓存，下次安装时会自动重新下载
+  recover: 自动重新下载
+  targets:
+    - { path: '%LOCALAPPDATA%\pip\cache', mode: contents }
+
+- id: nuget-packages
+  title: NuGet 包缓存
+  category: safe
+  action: delete-recycle
+  description: '%UserProfile%\.nuget\packages 中的 NuGet 全局包目录'
+  why: 还原项目时会自动重新下载；移入回收站以防网络不便时还原
+  recover: 从回收站还原，或 dotnet restore 自动重新下载
+  targets:
+    - { path: '%UserProfile%\.nuget\packages', mode: contents }

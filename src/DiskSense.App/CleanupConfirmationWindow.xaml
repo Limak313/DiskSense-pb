@@ -1,0 +1,167 @@
+<Window x:Class="DiskSense.App.CleanupConfirmationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="确认清理" Width="760" Height="520" MinWidth="510" MinHeight="340"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="#F5F6F8" Foreground="#111827" FontSize="13"
+        Loaded="OnLoaded">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <Style x:Key="DialogButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#111827"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#9CA3AF"/>
+            <Setter Property="MinWidth" Value="96"/>
+            <Setter Property="Padding" Value="12,7"/>
+        </Style>
+        <Style x:Key="ConfirmAction" TargetType="Button" BasedOn="{StaticResource DialogButton}">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#1D4ED8"/>
+            <Setter Property="BorderBrush" Value="#1D4ED8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="3" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="#1E40AF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="#111827"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="#E5E7EB"/>
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="#D1D5DB"/>
+                                <Setter Property="Foreground" Value="#4B5563"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ToolTip">
+            <Setter Property="Foreground" Value="#111827"/>
+            <Setter Property="Background" Value="White"/>
+        </Style>
+        <Style TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Surface" Background="Transparent" Padding="8,4">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#F5F6F8"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#E8EFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock x:Name="Summary" FontSize="18" FontWeight="SemiBold"
+                       AutomationProperties.AutomationId="CleanupConfirmationSummary" TextWrapping="Wrap"/>
+            <TextBlock x:Name="PreviewStatus" Text="正在读取清理路径…" Foreground="#374151"
+                       Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="RuleList" AutomationProperties.AutomationId="CleanupConfirmationRules">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="#DCE1E8" BorderThickness="1" Background="White"
+                                CornerRadius="4" Margin="0,0,0,8">
+                            <Expander Padding="8,10" HorizontalContentAlignment="Stretch"
+                                      AutomationProperties.AutomationId="CleanupRulePreview"
+                                      AutomationProperties.Name="{Binding Title}">
+                                <Expander.Header>
+                                    <Grid Margin="2,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Method}" HorizontalAlignment="Right">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#374151"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPermanent}" Value="True">
+                                                                <Setter Property="Foreground" Value="#B91C1C"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding PathSummary}" Foreground="#4B5563"
+                                                       HorizontalAlignment="Right"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Expander.Header>
+
+                                <StackPanel Margin="10,0,10,10">
+                                    <TextBlock Text="{Binding Notice}" Foreground="#374151"
+                                               Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}"
+                                               TextWrapping="Wrap" Margin="3,0,3,6"/>
+                                    <ListBox ItemsSource="{Binding Paths}" MaxHeight="240" BorderBrush="#DCE1E8"
+                                             Visibility="{Binding HasPaths, Converter={StaticResource BoolToVis}}"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             ScrollViewer.CanContentScroll="True"
+                                             VirtualizingPanel.IsVirtualizing="True"
+                                             VirtualizingPanel.VirtualizationMode="Recycling"
+                                             AutomationProperties.Name="清理路径">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="108"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Kind}" Foreground="#374151"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBox Grid.Column="1" Text="{Binding Path, Mode=OneWay}"
+                                                             AutomationProperties.Name="{Binding Path}"
+                                                             IsReadOnly="True" BorderThickness="0" Padding="2"
+                                                             TextWrapping="Wrap"
+                                                             Background="Transparent" Foreground="#111827"
+                                                             ToolTip="{Binding Path}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="CancelButton" IsCancel="True" Content="取消"
+                    Style="{StaticResource DialogButton}" AutomationProperties.AutomationId="CancelCleanup"/>
+            <Button x:Name="ConfirmButton" IsEnabled="False" Content="确认清理" Click="OnConfirm"
+                    AutomationProperties.AutomationId="ConfirmCleanup" Style="{StaticResource ConfirmAction}" Margin="8,0,0,0"/>
+        </StackPanel>
+    </Grid>
+</Window>

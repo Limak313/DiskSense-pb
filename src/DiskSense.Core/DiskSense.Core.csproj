@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>DiskSense 核心库：扫描/聚合/分类/规则/清理/Guard/审计，零 UI 依赖</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 测试需要钉死增量初筛的决策表（ScreenBaseDir/ShouldEnumerate），故开放 internal -->
+    <InternalsVisibleTo Include="DiskSense.Core.Tests" />
+    <InternalsVisibleTo Include="DiskSense.ElevatedHelper" />
+    <EmbeddedResource Include="..\..\rules\safe.yaml" LogicalName="DiskSense.BuiltIn.safe.yaml" />
+    <EmbeddedResource Include="..\..\rules\cautious.yaml" LogicalName="DiskSense.BuiltIn.cautious.yaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 18.1.0：2026-11-14 跨大版本升级；仅用 DeserializerBuilder + CamelCaseNamingConvention，
+         API 面极小，升级后 143 测试全绿（Schema/规则加载逐条用例覆盖）
+         注：143/144 是升级当时的计数，treemap 后全量为 172 条，以 tests/ 为准 -->
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <!-- SQLite 快照缓存（见 docs/设计-SQLite快照缓存-v1.md）
+         2026-11-05 引入时用当时最新稳定版 10.0.14
+         2026-11-14 升级到 11.0.0：连带把 SQLitePCLRaw 从 2.1.13 换到 3.0.5（原生库换线）。
+         换线前先把测试基线跑稳（关并行 + mtime 容差 50ms），再验证：144 测试两轮全绿、
+         真机 681MB 快照库只读正常、publish/ 重出后 CLI 与 GUI 起得来
+         注：144 是当时的计数；2026-11-14 晚复核时全量 172 条全绿，直接依赖与传递链均无漂移 -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+
+</Project>

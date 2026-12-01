@@ -1,0 +1,41 @@
+# --- 构建产物 ---
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+publish/
+dist/
+
+# --- 编辑器 / IDE ---
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# --- 测试与覆盖率 ---
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# --- 系统与临时文件 ---
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+*.dmp
+*.tmp
+.env
+.env.*
+github-token.txt
+*.db
+*.db-wal
+*.db-shm
+tools/icon-sizes.png
+
+# --- 本机智能体工作目录 ---
+.zwork/
+.mimosa/

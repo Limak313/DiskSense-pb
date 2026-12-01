@@ -1,0 +1,80 @@
+# DiskSense 谨慎级清理规则：需逐条勾选，不参与一键清理
+- id: windows-update-cache
+  title: Windows Update 下载缓存
+  category: cautious
+  action: delete-recycle
+  requiresAdmin: true
+  description: Windows Update 已下载的更新安装包（SoftwareDistribution\Download）
+  why: 更新安装完成后安装包不再需要；被锁定的文件会自动跳过
+  recover: 移入回收站后可还原；必要时 Windows Update 会重新下载
+  targets:
+    - { path: '%SystemRoot%\SoftwareDistribution\Download', mode: contents }
+
+- id: windows-old
+  title: 旧系统备份 (Windows.old)
+  category: cautious
+  action: delete-recycle
+  requiresAdmin: true
+  description: 升级/重装系统后保留的旧系统目录
+  why: 系统运行正常时它只占空间；但删除后将无法回滚到旧系统
+  recover: 移入回收站后可还原；删除后 10 天内系统也会自动清理它
+  targets:
+    - { path: '%SystemDrive%\Windows.old', mode: whole }
+
+- id: hibernate-file
+  title: 关闭休眠功能（释放 hiberfil.sys）
+  category: cautious
+  action: command
+  command: 'powercfg /h off'
+  requiresAdmin: true
+  description: 通过 powercfg 关闭休眠，释放内存大小的 hiberfil.sys 文件
+  why: 不使用休眠/快速启动时该文件纯属占用；关闭后立即释放数 GB
+  recover: 再次执行 powercfg /h on 即可恢复休眠功能
+  targets: []
+
+- id: winsxs-cleanup
+  title: WinSxS 组件存储清理
+  category: cautious
+  action: command
+  command: 'Dism.exe /Online /Cleanup-Image /StartComponentCleanup'
+  requiresAdmin: true
+  description: 调用微软官方 DISM 分析并清理 WinSxS 中被取代的组件版本
+  why: 只删除已被新版本取代的旧组件，是微软官方支持的清理方式
+  recover: 已删除的旧组件无法恢复，但当前系统文件不受影响
+  targets: []
+
+- id: docker-prune
+  title: Docker/WSL 虚拟磁盘回收
+  category: cautious
+  action: command
+  command: 'docker system prune -f'
+  description: 清理悬空镜像/容器并压缩 Docker 与 WSL 的 ext4.vhdx 虚拟磁盘
+  why: Docker 删除文件后 vhdx 不会自动变小，需要显式压缩才能还给宿主
+  recover: 悬空镜像与构建缓存会被删除（可重新拉取）；正在用的镜像不受影响
+  targets: []
+
+- id: downloaded-installers
+  title: 已下载的安装包
+  category: cautious
+  action: delete-recycle
+  perFile: true
+  description: 下载/桌面/公共下载目录中的安装程序（exe/msi/msix/appx 等）。安装完成后安装包通常不再需要；界面上可展开逐个勾选，未勾选的不动
+  why: 安装包装完软件后只是占空间，需要时可重新下载
+  recover: 移入回收站后可还原
+  targets:
+    - { path: '%USERPROFILE%\Downloads', mode: files }
+    - { path: '%USERPROFILE%\Desktop', mode: files }
+    - { path: '%PUBLIC%\Downloads', mode: files }
+  include: ['*.exe', '*.msi', '*.msix', '*.msixbundle', '*.appx', '*.appxbundle', '*.msp', '*.msu']
+
+# ---- 高危（advanced，默认隐藏，需在设置中解锁后才显示）----
+- id: restore-points
+  title: 删除最旧的系统还原点
+  category: advanced
+  action: command
+  command: 'vssadmin delete shadows /for=%SystemDrive% /oldest /quiet'
+  requiresAdmin: true
+  description: 通过 vssadmin 删除最旧的系统还原点以释放卷影副本空间
+  why: 旧还原点占用数 GB 到数十 GB；删除后无法用该点回滚系统
+  recover: 无。删除的还原点不可恢复——仅在确定不需要该还原点时勾选
+  targets: []

@@ -1,0 +1,58 @@
+<Window x:Class="DiskSense.App.DirectoryAllocationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="核查实际占用" Width="620" MinWidth="420" SizeToContent="Height"
+        MaxHeight="520" ResizeMode="CanResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Foreground="#111827" Background="#F5F6F8" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="MetricLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="Margin" Value="0,5,16,5"/>
+        </Style>
+        <Style x:Key="MetricValue" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20">
+            <TextBox x:Name="TargetPath" AutomationProperties.Name="核查目录"
+                     AutomationProperties.AutomationId="DirectoryAllocationTarget" IsReadOnly="True"
+                     BorderThickness="0" Background="Transparent" Foreground="#111827"
+                     FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Padding="0" Margin="0,0,0,12"/>
+            <Border Background="White" BorderBrush="#DCE1E8" BorderThickness="1" CornerRadius="4" Padding="14,9">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="ActualLabel" Text="实际占用" Style="{StaticResource MetricLabel}"/>
+                    <TextBlock x:Name="Actual" Grid.Column="1" Style="{StaticResource MetricValue}"
+                               AutomationProperties.AutomationId="DirectoryActualAllocation"
+                               Text="—" FontSize="23" Foreground="#1D4ED8"/>
+                    <TextBlock Grid.Row="1" Text="上次扫描估算" Style="{StaticResource MetricLabel}"/>
+                    <TextBlock x:Name="Estimate" Grid.Row="1" Grid.Column="1" Style="{StaticResource MetricValue}"
+                               AutomationProperties.AutomationId="DirectoryEstimatedAllocation"/>
+                    <TextBlock Grid.Row="2" Text="已测文件逻辑大小" Style="{StaticResource MetricLabel}"/>
+                    <TextBlock x:Name="Logical" Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="—"/>
+                </Grid>
+            </Border>
+
+            <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="4" Margin="0,12,0,0"/>
+            <TextBlock x:Name="Status" Foreground="#374151" Margin="0,9,0,0" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="DirectoryAllocationStatus"/>
+            <TextBlock Foreground="#4B5563" Margin="0,6,0,0" TextWrapping="Wrap"
+                       Text="统计本地文件的主数据流。链接与云占位项跳过。"/>
+            <Button x:Name="Dismiss" Content="取消核查" HorizontalAlignment="Right" Padding="12,6"
+                    MinWidth="92" Margin="0,14,0,0" Click="OnDismiss"/>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
