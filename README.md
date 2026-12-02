@@ -45,7 +45,7 @@ Windows 上的磁盘占用分析与清理工具：先看清空间到底被谁吃
 
 ## 安装
 
-支持 Windows 10/11 x64。当前公开仓库提供源码。发行包可在 [Releases](https://github.com/Limak313/DiskSense-pb/releases) 查看，也可按下文在 Windows 上构建。发布后提供两种包：
+支持 Windows 10/11 x64。在 [Releases](https://github.com/Limak313/DiskSense-pb/releases) 手动下载公开预览版，也可按下文在 Windows 上构建。预发行版在 GitHub 上单独标记，应用内更新检查只查询正式版。
 
 - `DiskSense-<版本>-setup.exe` 默认免管理员安装到 `%LOCALAPPDATA%\Programs\DiskSense`，创建开始菜单与桌面快捷方式。卸载按本次安装记录移除程序和快捷方式，保留安装目录里额外存放的文件，以及 `%LOCALAPPDATA%\DiskSense` 下的快照、审计与设置。
 - `DiskSense-<版本>-win-x64.zip`：免安装，解压后直接运行 `publish\DiskSense.App.exe`。

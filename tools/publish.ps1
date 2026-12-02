@@ -26,7 +26,7 @@ if (Test-Path -LiteralPath $OutPath) {
 }
 
 Write-Host "== DiskSense 自包含发布 -> $OutPath =="
-$buildProperties = @()
+$buildProperties = @('-p:DebugType=none', '-p:DebugSymbols=false')
 if ($LocalBuildId) { $buildProperties += "-p:DiskSenseLocalBuildId=$LocalBuildId" }
 dotnet publish "$PSScriptRoot\..\src\DiskSense.Cli"             -c Release -r win-x64 --self-contained true -o $OutPath --nologo -v q @buildProperties
 if ($LASTEXITCODE -ne 0) { throw "CLI 发布失败" }
@@ -74,9 +74,33 @@ CollectFileRecords 可调），每卷默认保留最近 8 份；快照可能过�
 "@ | Out-File -FilePath "$OutPath\使用说明.txt" -Encoding utf8
 
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'LICENSE') -Destination (Join-Path $OutPath 'LICENSE-DiskSense.txt')
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'licenses') -Destination $OutPath -Recurse
+
+# 复用实际还原的依赖版本，随二进制分发 NuGet 包中附带的许可与声明。
+$assets = Get-Content -LiteralPath (Join-Path $RepoRoot 'src\DiskSense.App\obj\project.assets.json') -Raw |
+    ConvertFrom-Json -AsHashtable
+$dependencies = Get-Content -LiteralPath (Join-Path $OutPath 'DiskSense.App.deps.json') -Raw |
+    ConvertFrom-Json -AsHashtable
+$licensePackages = @{
+    'Microsoft.NETCore.App.Runtime.win-x64' = @('LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT')
+    'Microsoft.WindowsDesktop.App.Runtime.win-x64' = @('LICENSE')
+    'CommunityToolkit.Mvvm' = @('License.md', 'ThirdPartyNotices.txt')
+    'SQLite' = @('LICENSE.txt')
+}
+foreach ($package in $licensePackages.Keys) {
+    $reference = $dependencies.libraries.Keys | Where-Object { $_ -match "^(runtimepack\.)?$([regex]::Escape($package))/" }
+    if (-not $reference) { throw "发布依赖中缺少 $package" }
+    $packagePath = $reference.Replace('runtimepack.', '').ToLowerInvariant()
+    $source = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $packagePath } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
+    if (-not $source) { throw "找不到已还原的依赖 $reference" }
+    foreach ($name in $licensePackages[$package]) {
+        Copy-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $OutPath "licenses\$package-$name")
+    }
+}
 
 # 校验产物
-$required = "DiskSense.App.exe", "disksense.exe", "DiskSense.ElevatedHelper.exe", "rules", "使用说明.txt", "LICENSE-DiskSense.txt"
+$required = "DiskSense.App.exe", "disksense.exe", "DiskSense.ElevatedHelper.exe", "rules", "使用说明.txt", "LICENSE-DiskSense.txt", "licenses"
 foreach ($f in $required) {
     if (-not (Test-Path (Join-Path $OutPath $f))) { throw "缺少产物: $f" }
 }
