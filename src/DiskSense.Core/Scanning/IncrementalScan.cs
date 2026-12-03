@@ -208,7 +208,7 @@ public static class IncrementalScan
                 new ParallelOptions { MaxDegreeOfParallelism = options.MaxWorkers, CancellationToken = ct },
                 path =>
                 {
-                    var (ok, entries) = Scanner.EnumerateDirectory(PathEx.ToExtendedPath(path));
+                    var (ok, entries) = Scanner.EnumerateDirectory(PathEx.ToExtendedPath(path), ct);
                     var isReparse = reparseFlags.TryGetValue(KeyOf(path), out var ir) && ir;
                     listings[KeyOf(path)] = (ok, isReparse, entries);
                     Interlocked.Increment(ref enumerated);
@@ -221,6 +221,7 @@ public static class IncrementalScan
                 if (!listings.TryGetValue(KeyOf(path), out var listing) || !listing.Ok) continue;
                 foreach (var e in listing.Entries)
                 {
+                    ct.ThrowIfCancellationRequested();
                     if ((e.Attributes & FileAttributes.Directory) == 0) continue;
                     if ((e.Attributes & FileAttributes.ReparsePoint) != 0) continue; // 不穿透
                     var childKey = KeyOf(JoinDisplay(path, e.Name));
@@ -245,6 +246,7 @@ public static class IncrementalScan
         var rootMtime = TryGetDirMtimeUtc(displayRoot);
         foreach (var (path, listing) in listings)
         {
+            ct.ThrowIfCancellationRequested();
             var isRoot = string.Equals(path, rootKey, StringComparison.OrdinalIgnoreCase);
             DateTime? nodeMtime;
             if (isRoot)
@@ -282,6 +284,7 @@ public static class IncrementalScan
             var records = new List<FileRecord>();
             foreach (var e in listing.Entries)
             {
+                ct.ThrowIfCancellationRequested();
                 if ((e.Attributes & FileAttributes.Directory) != 0)
                 {
                     node.DirectDirCount++;
@@ -326,6 +329,7 @@ public static class IncrementalScan
         // 2) 复用节点（初筛判定 mtime 相等且存在且可访问）
         foreach (var d in baseDirs)
         {
+            ct.ThrowIfCancellationRequested();
             if (!screen.TryGetValue(d.DirId, out var s) || s.Rescan) continue;
             if (nodeByPath.ContainsKey(KeyOf(d.Path))) continue; // 枚举节点优先（不应发生，防碰撞）
             var data = baseSource.GetReuseData(d.DirId);
@@ -436,6 +440,7 @@ public static class IncrementalScan
         var byDepth = reachable.OrderByDescending(n => DepthOf(n.Path)).ToList();
         foreach (var n in byDepth)
         {
+            ct.ThrowIfCancellationRequested();
             long logical = n.DirectLogicalSize;
             long alloc = n.DirectAllocatedSize;
             long files = n.DirectFileCount;

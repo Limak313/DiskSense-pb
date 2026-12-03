@@ -30,6 +30,36 @@ public class SnapshotStoreSaveTests : IDisposable
     private static void WriteFile(string path, int bytes)
         => File.WriteAllBytes(path, new byte[bytes]);
 
+    [Fact]
+    public void Save_CancellationDuringLedgerWrite_RollsBackOnlyTheNewSnapshot()
+    {
+        var (result, _) = ScanSample(withJunction: false);
+        var store = new SnapshotStore(DbPath);
+        var baseline = store.Save(result);
+        using var cancellation = new CancellationTokenSource();
+        var records = new CancellingLedger(result.Root, cancellation);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => store.Save(result, ledgerRecords: records, ct: cancellation.Token));
+
+        Assert.Equal(baseline.SnapshotId, Assert.Single(store.List()).SnapshotId);
+        var loaded = Assert.IsType<ScanResult>(store.Load(baseline.SnapshotId, result.RootPath).Result);
+        Assert.Equal(result.TotalFiles, loaded.TotalFiles);
+        store.Save(result);
+        Assert.Equal(2, store.List().Count);
+    }
+
+    private sealed class CancellingLedger(DirNode root, CancellationTokenSource cancellation) : IReadOnlyList<FileRecord>
+    {
+        public int Count => 1;
+        public FileRecord this[int index] => new(root, "a.txt", 25, 4096, DateTime.UtcNow, FileAttributes.Normal, false);
+        public IEnumerator<FileRecord> GetEnumerator()
+        {
+            cancellation.Cancel();
+            yield return this[0];
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>布局: root\a.txt(25)  root\dirA\a1.txt(100)  root\dirA\sub\a2.txt(50)  root\link → root\dirA (junction)。</summary>
     private (ScanResult Result, int ExpectedDirs) ScanSample(bool withJunction)
     {

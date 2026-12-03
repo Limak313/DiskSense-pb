@@ -69,13 +69,25 @@ public static partial class ShellOps
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBinW(IntPtr hwnd, string? pszRootPath, uint dwFlags);
 
-    /// <summary>清空回收站（null = 所有卷）。回收站已空也视为成功。</summary>
-    public static int EmptyRecycleBin()
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    private struct SHQUERYRBINFO
     {
-        const int S_OK = 0;
-        const int E_UNEXPECTED = unchecked((int)0xFFFFFFFF); // 回收站已空
-        int hr = SHEmptyRecycleBinW(IntPtr.Zero, null,
-            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
-        return hr is S_OK or E_UNEXPECTED ? 0 : hr;
+        public uint Size;
+        public long Bytes;
+        public long Items;
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBinW(string? root, ref SHQUERYRBINFO info);
+
+    internal static (int Result, long Items) QueryRecycleBin()
+    {
+        var info = new SHQUERYRBINFO { Size = (uint)Marshal.SizeOf<SHQUERYRBINFO>() };
+        var result = SHQueryRecycleBinW(null, ref info);
+        return (result, info.Items);
+    }
+
+    internal static int EmptyRecycleBin() =>
+        SHEmptyRecycleBinW(IntPtr.Zero, null,
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
 }

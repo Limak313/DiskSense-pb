@@ -57,7 +57,7 @@ public static partial class CleanupExecutor
         {
             RuleAction.Recycle => ExecuteDelete(rule, permanent: forcePermanent, ct, progress, onlyPaths, audit: true),
             RuleAction.Permanent => ExecuteDelete(rule, permanent: true, ct, progress, onlyPaths, audit: true),
-            RuleAction.EmptyRecycleBin => ExecuteEmptyRecycleBin(rule),
+            RuleAction.EmptyRecycleBin => ExecuteEmptyRecycleBin(rule, ct, progress),
             RuleAction.Command => throw new InvalidOperationException(
                 "command 规则必须经 CommandRunner（提权助手内）执行"),
             _ => throw new InvalidOperationException($"未知动作: {rule.Action}"),
@@ -362,7 +362,7 @@ public static partial class CleanupExecutor
         }
     }
 
-    private static CleanupReport ExecuteEmptyRecycleBin(CleanupRule rule)
+    private static CleanupReport ExecuteEmptyRecycleBin(CleanupRule rule, CancellationToken ct, Action<string>? progress)
     {
         var report = new CleanupReport
         {
@@ -370,27 +370,23 @@ public static partial class CleanupExecutor
             RuleTitle = rule.Title,
             Mode = "empty-recycle-bin",
         };
-        try
-        {
-            int hr = ShellOps.EmptyRecycleBin();
-            if (hr != 0)
-                throw new IOException($"清空回收站失败 (0x{hr:X8})");
-            report.Items.Add(new CleanupItemResult { Path = "<回收站>", Ok = true });
-            report.OkCount++;
-        }
+        string? error;
+        try { error = RecycleBinOperation.Execute(ct, progress); }
         catch (Exception ex)
         {
-            report.Items.Add(new CleanupItemResult
-            {
-                Path = "<回收站>", Ok = false, Error = ex.Message,
-                FailureKind = CleanupFailureKind.Other,
-            });
-            report.FailCount++;
+            error = ex is OperationCanceledException ? "已取消，未开始清空回收站。" : ex.Message;
         }
+        report.Items.Add(new CleanupItemResult
+        {
+            Path = "<回收站>",
+            Ok = error is null,
+            Error = error,
+            FailureKind = error is null ? CleanupFailureKind.None : CleanupFailureKind.RecycleBinIncomplete,
+        });
+        report.OkCount = error is null ? 1 : 0;
+        report.FailCount = error is null ? 0 : 1;
         report.EndedUtc = DateTime.UtcNow;
-        var audit = AuditLog.Append(report);
-        report.LogFile = audit.Path;
-        report.LogError = audit.Error;
+        AuditLog.Attach(report);
         return report;
     }
 }

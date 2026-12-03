@@ -10,12 +10,13 @@ public sealed class ClassificationReport
     public List<(string Path, long Bytes)> PersonalTopFiles { get; set; } = new();
     public List<AppUsage> Apps { get; init; } = new();
 
-    public static ClassificationReport Build(ScanResult scan, KnownPaths known, int topN = 20)
+    public static ClassificationReport Build(ScanResult scan, KnownPaths known, int topN = 20,
+        CancellationToken ct = default)
     {
         var categories = new Dictionary<FileCategory, (long l, long a, long f, long d)>();
         var report = new ClassificationReport
         {
-            Apps = AppInventory.Collect(scan),
+            Apps = AppInventory.Collect(scan, ct),
         };
 
         // 深度优先：每个目录的直接统计归入其路径所属类别（不重复计子树）
@@ -23,6 +24,7 @@ public sealed class ClassificationReport
         stack.Push(scan.Root);
         while (stack.Count > 0)
         {
+            ct.ThrowIfCancellationRequested();
             var n = stack.Pop();
             foreach (var c in n.Children)
                 if (!c.IsReparsePoint)

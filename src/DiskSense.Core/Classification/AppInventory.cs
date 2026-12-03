@@ -35,7 +35,7 @@ public static class AppInventory
         (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
     ];
 
-    public static List<AppUsage> Collect(ScanResult? scan)
+    public static List<AppUsage> Collect(ScanResult? scan, CancellationToken ct = default)
     {
         var apps = new List<AppUsage>();
 
@@ -47,6 +47,7 @@ public static class AppInventory
             if (key is null) continue;
             foreach (var child in key.GetSubKeyNames())
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
                     using var k = key.OpenSubKey(child);
@@ -89,6 +90,7 @@ public static class AppInventory
             Walk(scan.Root);
             void Walk(DirNode n)
             {
+                ct.ThrowIfCancellationRequested();
                 if (!n.IsReparsePoint)
                 {
                     var nodeNorm = Utils.PathEx.Normalize(n.Path);

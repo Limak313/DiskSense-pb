@@ -24,6 +24,29 @@ public class ScannerTests : IDisposable
         => File.WriteAllBytes(path, new byte[bytes]);
 
     [Fact]
+    public async Task Scan_CancelDuringEnumeration_ReleasesAllWorkers()
+    {
+        for (int i = 0; i < 48; i++)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(_root, $"child-{i}"));
+            WriteFile(Path.Combine(dir.FullName, "entry.txt"), 1);
+        }
+        using var cancellation = new CancellationTokenSource();
+        var options = new ScanOptions { MaxWorkers = 4, FileSink = new CancellingSink(cancellation) };
+
+        var result = await Task.Run(() => new Scanner().Scan(_root, options, cancellation.Token))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(result.WasCancelled);
+        Assert.InRange(result.TotalFiles, 1, 47);
+    }
+
+    private sealed class CancellingSink(CancellationTokenSource cancellation) : IFileRecordSink
+    {
+        public void Emit(in FileRecord record) => cancellation.Cancel();
+    }
+
+    [Fact]
     public void Scan_Aggregates_Subtree()
     {
         // 布局: root\a.txt(25)  root\dirA\a1.txt(100)  root\dirA\sub\a2.txt(50)

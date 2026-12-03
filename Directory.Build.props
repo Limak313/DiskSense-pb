@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>1.2.5</Version>
+    <Version>1.2.6</Version>
     <RootNamespace>DiskSense.$(MSBuildProjectName)</RootNamespace>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiskSenseLocalBuildId)' != ''">

@@ -27,6 +27,8 @@ public enum CleanupFailureKind
     GuardRejected,
     /// <summary>其他未归类错误。</summary>
     Other,
+    /// <summary>未开始清空回收站，或未收到成功完成的结果。</summary>
+    RecycleBinIncomplete,
 }
 
 public static class CleanupFailure
@@ -65,6 +67,7 @@ public static class CleanupFailure
         CleanupFailureKind.NotFound => "清理时对象已不存在（可能已被程序自己删掉）",
         CleanupFailureKind.RecycleUnsupported => "路径过长或结构特殊，回收站不支持，需改用永久删除",
         CleanupFailureKind.GuardRejected => "对象在清理前被替换成链接或移到规则范围外，安全校验已中止该项（未删除任何内容）",
+        CleanupFailureKind.RecycleBinIncomplete => "清空回收站未完成",
         _ => "回收站拒绝该对象",
     };
 
@@ -86,7 +89,8 @@ public static class CleanupFailure
         var gone = failed.Count(i => i.FailureKind == CleanupFailureKind.NotFound);
         var unsupported = failed.Count(i => i.FailureKind == CleanupFailureKind.RecycleUnsupported);
         var guarded = failed.Count(i => i.FailureKind == CleanupFailureKind.GuardRejected);
-        var other = failed.Count - inUse - noPerm - gone - unsupported - guarded;
+        var binIncomplete = failed.Count(i => i.FailureKind == CleanupFailureKind.RecycleBinIncomplete);
+        var other = failed.Count - inUse - noPerm - gone - unsupported - guarded - binIncomplete;
 
         var parts = new List<string>(5);
         if (inUse > 0) parts.Add($"被占用 {inUse} 项");
@@ -94,6 +98,7 @@ public static class CleanupFailure
         if (gone > 0) parts.Add($"已不存在 {gone} 项");
         if (unsupported > 0) parts.Add($"回收站不支持 {unsupported} 项");
         if (guarded > 0) parts.Add($"安全拦截 {guarded} 项");
+        if (binIncomplete > 0) parts.Add($"回收站清空未完成 {binIncomplete} 项");
         if (other > 0) parts.Add($"其他 {other} 项");
         return string.Join(" / ", parts);
     }

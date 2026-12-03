@@ -156,9 +156,20 @@ public sealed class SnapshotStore
     /// Dedupe 抑制窗口内的近重复全量。
     /// </summary>
     public SnapshotSaveInfo Save(ScanResult result, ScanOptions? options = null, IReadOnlyList<FileRecord>? ledgerRecords = null,
-        SnapshotSavePolicy? policy = null, UsnCheckpoint? usnCheckpoint = null)
+        SnapshotSavePolicy? policy = null, UsnCheckpoint? usnCheckpoint = null, CancellationToken ct = default)
+    {
+        try { return SaveCore(result, options, ledgerRecords, policy, usnCheckpoint, ct); }
+        catch (SqliteException ex) when (WasInterrupted(ex, ct))
+        {
+            throw new OperationCanceledException("已取消快照保存。", ex, ct);
+        }
+    }
+
+    private SnapshotSaveInfo SaveCore(ScanResult result, ScanOptions? options, IReadOnlyList<FileRecord>? ledgerRecords,
+        SnapshotSavePolicy? policy, UsnCheckpoint? usnCheckpoint, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(result);
+        ct.ThrowIfCancellationRequested();
         options ??= new ScanOptions();
         SnapshotSchema.EnsureCreated(_dbPath);
 
@@ -191,6 +202,7 @@ public sealed class SnapshotStore
         }
 
         using var conn = SnapshotSchema.OpenConnection(_dbPath);
+        EnableCancellation(conn, ct);
         long? existingVolumeId = GetVolumeId(conn, volumeRoot);
         var latest = existingVolumeId is { } existing ? FindLatestScopedSnapshot(conn, existing, rootPath, out _) : null;
         long? matchingId = latest is { } previous && previous.Scope.MatchesVolume(serialText) ? previous.Id : null;
@@ -228,7 +240,7 @@ public sealed class SnapshotStore
             parentId: deltaParent?.SnapshotId,
             deltaDepth: deltaParent is null ? 0 : deltaParent.DeltaDepth + 1);
 
-        var (dirRows, topFileRows, dirIds) = WriteTree(conn, tx, snapshotId, result.Root, stableDirIds);
+        var (dirRows, topFileRows, dirIds) = WriteTree(conn, tx, snapshotId, result.Root, stableDirIds, ct: ct);
 
         long extStatRows = 0;
         if (result.ExtensionStats is { Count: > 0 })
@@ -255,14 +267,34 @@ public sealed class SnapshotStore
 
         long fileRecordRows = 0;
         if (ledgerRecords is { Count: > 0 })
-            fileRecordRows = WriteFileRecords(conn, tx, snapshotId, ledgerRecords, dirIds, deltaParent?.SnapshotId);
+            fileRecordRows = WriteFileRecords(conn, tx, snapshotId, ledgerRecords, dirIds, deltaParent?.SnapshotId, ct);
 
-        tx.Commit();
+        CommitSnapshot(conn, tx, ct);
 
-        var pruned = PruneCore(conn, volumeId, DefaultKeep);
+        var pruned = ct.IsCancellationRequested ? [] : PruneCore(conn, volumeId, DefaultKeep);
         return new SnapshotSaveInfo(snapshotId, dirRows, topFileRows, extStatRows, fileRecordRows, pruned,
             ParentSnapshotId: deltaParent?.SnapshotId,
             DeltaDepth: deltaParent is null ? 0 : deltaParent.DeltaDepth + 1);
+    }
+
+    // 连接不启用池。SQLite 长查询通过进度回调检查取消，避免在 UI 线程等待数据库。
+    private static void EnableCancellation(SqliteConnection conn, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ct.CanBeCanceled)
+            SQLitePCL.raw.sqlite3_progress_handler(conn.Handle!, 1000,
+                static state => ((CancellationToken)state).IsCancellationRequested ? 1 : 0, ct);
+    }
+
+    private static bool WasInterrupted(SqliteException ex, CancellationToken ct)
+        => ct.IsCancellationRequested && ex.SqliteErrorCode == SQLitePCL.raw.SQLITE_INTERRUPT;
+
+    private static void CommitSnapshot(SqliteConnection conn, SqliteTransaction tx, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ct.CanBeCanceled)
+            SQLitePCL.raw.sqlite3_progress_handler(conn.Handle!, 0, null!, null!);
+        tx.Commit();
     }
 
     // ---------- 列表 / 清理 ----------
@@ -955,7 +987,7 @@ public sealed class SnapshotStore
     /// </summary>
     private static long WriteIncrementalFileRecords(SqliteConnection conn, SqliteTransaction tx, long snapshotId,
         IReadOnlyDictionary<DirNode, List<FileRecord>> rescanRecords, Dictionary<DirNode, long> dirIds,
-        long baseSnapshotId, long? parentId, IReadOnlyList<(long OldId, long NewId)> reusedMap)
+        long baseSnapshotId, long? parentId, IReadOnlyList<(long OldId, long NewId)> reusedMap, CancellationToken ct)
     {
         ExecInTx(conn, tx, """
             DROP TABLE IF EXISTS temp.cur_files;
@@ -991,6 +1023,7 @@ public sealed class SnapshotStore
                 }
                 foreach (var r in records)
                 {
+                    ct.ThrowIfCancellationRequested();
                     name.Value = r.Name;
                     sz.Value = r.LogicalSize;
                     alloc.Value = r.AllocatedSize;
@@ -1098,7 +1131,7 @@ public sealed class SnapshotStore
     /// 返回实际写入的差异行数（不是有效文件总数）。
     /// </summary>
     private static long WriteFileRecords(SqliteConnection conn, SqliteTransaction tx, long snapshotId,
-        IReadOnlyList<FileRecord> records, Dictionary<DirNode, long> dirIds, long? parentId)
+        IReadOnlyList<FileRecord> records, Dictionary<DirNode, long> dirIds, long? parentId, CancellationToken ct)
     {
         ExecInTx(conn, tx, """
             DROP TABLE IF EXISTS temp.cur_files;
@@ -1123,6 +1156,7 @@ public sealed class SnapshotStore
             var ext = P(cmd, "$ext");
             foreach (var r in records)
             {
+                ct.ThrowIfCancellationRequested();
                 if (!dirIds.TryGetValue(r.Dir, out var dirId)) continue;
                 did.Value = dirId;
                 name.Value = r.Name;
@@ -1271,7 +1305,7 @@ public sealed class SnapshotStore
     private static (long DirRows, long TopFileRows, Dictionary<DirNode, long> DirIds) WriteTree(
         SqliteConnection conn, SqliteTransaction tx, long snapshotId, DirNode root,
         IReadOnlyDictionary<string, long>? stableByPath = null,
-        IReadOnlyDictionary<DirNode, long>? preferredByNode = null)
+        IReadOnlyDictionary<DirNode, long>? preferredByNode = null, CancellationToken ct = default)
     {
         long dirRows = 0, topFileRows = 0;
         var dirIds = new Dictionary<DirNode, long>();
@@ -1327,6 +1361,7 @@ public sealed class SnapshotStore
                 stack.Push((root, null));
                 while (stack.TryPop(out var item))
                 {
+                    ct.ThrowIfCancellationRequested();
                     var (node, parentId) = item;
                     long dirId;
                     if (preferredByNode?.TryGetValue(node, out var preferred) == true)
@@ -1487,7 +1522,13 @@ public sealed class SnapshotStore
     public SnapshotIncrementalAttempt TryIncrementalRescanDetailed(
         string rootPath, ScanOptions? options = null,
         CancellationToken ct = default, IProgress<ScanProgress>? progress = null)
-        => RescanCore(rootPath, options, ct, progress, forcedDirsOverride: null);
+    {
+        try { return RescanCore(rootPath, options, ct, progress, forcedDirsOverride: null); }
+        catch (SqliteException ex) when (WasInterrupted(ex, ct))
+        {
+            throw new OperationCanceledException("已取消增量扫描。", ex, ct);
+        }
+    }
 
     /// <summary>
     /// 测试注入用：跳过真实 USN 读取，用给定变更目录集强制重扫（验证并集与落库口径）。
@@ -1498,9 +1539,10 @@ public sealed class SnapshotStore
         IProgress<ScanProgress>? progress, IReadOnlySet<string>? forcedDirsOverride,
         IDirectoryRenameMap? directoryRenamesOverride = null)
     {
+        ct.ThrowIfCancellationRequested();
         options ??= new ScanOptions();
         rootPath = ScanRoot.Normalize(rootPath);
-        var baseInfo = ProbeIncrementalBase(rootPath, out var fallback);
+        var baseInfo = ProbeIncrementalBase(rootPath, out var fallback, ct);
         if (baseInfo is null)
             return new SnapshotIncrementalAttempt(null,
                 fallback == IncrementalFallbackReason.None ? IncrementalFallbackReason.NoSnapshot : fallback);
@@ -1509,7 +1551,8 @@ public sealed class SnapshotStore
         ReuseContext reuse;
         using (var conn = SnapshotSchema.OpenConnection(_dbPath))
         {
-            reuse = new ReuseContext(conn, baseInfo.SnapshotId, baseInfo.ChainStartUtc);
+            EnableCancellation(conn, ct);
+            reuse = new ReuseContext(conn, baseInfo.SnapshotId, baseInfo.ChainStartUtc, ct);
         }
 
         // USN 变更集：与 mtime 初筛取并集；拿不到就退回纯 mtime 兼容模式（不阻断增量）。
@@ -1520,7 +1563,7 @@ public sealed class SnapshotStore
                 baseInfo.UsnJournalId is { } jid && baseInfo.UsnNextUsn is { } next
                     ? new UsnCheckpoint(jid, next) : null,
                 null, directoryRenamesOverride)
-            : CollectUsnChanges(rootPath, baseInfo);
+            : CollectUsnChanges(rootPath, baseInfo, ct);
         if (usn.Fatal is { } fatal)
             return new SnapshotIncrementalAttempt(null, fatal);
 
@@ -1568,8 +1611,9 @@ public sealed class SnapshotStore
     /// 从基底检查点读 journal 变更，把命中的父目录 FRN 解析为目录路径（只读 journal）。
     /// 宁可回退全量也不接受"解析不全"：漏一个目录就可能永久沿用旧尺寸。
     /// </summary>
-    private UsnChanges CollectUsnChanges(string rootPath, IncrementalBaseCandidate baseInfo)
+    private UsnChanges CollectUsnChanges(string rootPath, IncrementalBaseCandidate baseInfo, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (baseInfo.UsnJournalId is not { } journalId || baseInfo.UsnNextUsn is not { } startUsn)
             return new UsnChanges("compat", "基底快照没有 USN 检查点（未以管理员扫描过）", empty, 0, 0, null, null);
@@ -1615,6 +1659,7 @@ public sealed class SnapshotStore
         int unresolved = 0;
         foreach (var parent in parents)
         {
+            ct.ThrowIfCancellationRequested();
             if (!pathCache.TryGetValue(parent, out var path))
             {
                 path = volume.ResolvePath(parent);
@@ -1651,7 +1696,7 @@ public sealed class SnapshotStore
 
     /// <summary>同 <see cref="GetLatestIncrementalBase"/>，并给出不合格的具体原因（诊断用）。</summary>
     internal IncrementalBaseCandidate? ProbeIncrementalBase(string currentRootPath,
-        out IncrementalFallbackReason reason)
+        out IncrementalFallbackReason reason, CancellationToken ct = default)
     {
         reason = IncrementalFallbackReason.None;
         currentRootPath = ScanRoot.Normalize(currentRootPath);
@@ -1668,6 +1713,7 @@ public sealed class SnapshotStore
         var policy = SnapshotLoadPolicy.Default;
 
         using var conn = SnapshotSchema.OpenConnection(_dbPath);
+        EnableCancellation(conn, ct);
         var volumeId = GetVolumeId(conn, volumeRoot);
         bool hasUnverifiedScope = false;
         var latest = volumeId is { } id
@@ -1754,7 +1800,7 @@ public sealed class SnapshotStore
         private readonly List<DirReuseInfo> _dirs = [];
         private readonly Dictionary<long, DirReuseData> _data = [];
 
-        public ReuseContext(SqliteConnection conn, long baseId, DateTime baseCreatedUtc)
+        public ReuseContext(SqliteConnection conn, long baseId, DateTime baseCreatedUtc, CancellationToken ct)
         {
             BaseSnapshotId = baseId;
             BaseCreatedUtc = baseCreatedUtc;
@@ -1780,6 +1826,7 @@ public sealed class SnapshotStore
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    ct.ThrowIfCancellationRequested();
                     var list = largeByDir.TryGetValue(r.GetInt64(0), out var l) ? l : largeByDir[r.GetInt64(0)] = [];
                     list.Add(new ReuseFile(
                         r.GetString(1), r.GetInt64(2), r.GetInt64(3),
@@ -1800,6 +1847,7 @@ public sealed class SnapshotStore
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    ct.ThrowIfCancellationRequested();
                     var dirId = r.GetInt64(0);
                     _dirs.Add(new DirReuseInfo(
                         dirId,
@@ -1831,6 +1879,7 @@ public sealed class SnapshotStore
         string rootPath, ScanOptions options, CancellationToken ct, UsnCheckpoint? usnCheckpoint,
         IReadOnlyList<DirReuseInfo>? baseDirs, string usnMode)
     {
+        ct.ThrowIfCancellationRequested();
         SnapshotSchema.EnsureCreated(_dbPath);
         var volumeRoot = VolumeRootOf(rootPath);
         var (serial, label, fsName) = NativeMethods.GetVolumeInfo(volumeRoot);
@@ -1852,6 +1901,7 @@ public sealed class SnapshotStore
         }
 
         using var conn = SnapshotSchema.OpenConnection(_dbPath);
+        EnableCancellation(conn, ct);
 
         // B2：base 还能接链就存差异行；否则本次落一份压实全量（file_records 仍从 base 有效视图复制）
         var baseHeader = ReadHeader(conn, baseSnapshotId);
@@ -1894,7 +1944,7 @@ public sealed class SnapshotStore
             deltaDepth: deltaDepth,
             usnMode: usnMode);
 
-        var (dirRows, topFileRows, dirIds) = WriteTree(conn, tx, snapshotId, root, stableDirIds, preferredDirIds);
+        var (dirRows, topFileRows, dirIds) = WriteTree(conn, tx, snapshotId, root, stableDirIds, preferredDirIds, ct);
 
         var reusedMap = new List<(long OldId, long NewId)>();
         foreach (var (node, baseDirId) in outcome.ReusedBaseDirIds)
@@ -1902,7 +1952,7 @@ public sealed class SnapshotStore
             if (dirIds.TryGetValue(node, out var newId)) reusedMap.Add((baseDirId, newId));
         }
         long fileRecordRows = WriteIncrementalFileRecords(
-            conn, tx, snapshotId, outcome.RescanRecords, dirIds, baseSnapshotId, deltaParentId, reusedMap);
+            conn, tx, snapshotId, outcome.RescanRecords, dirIds, baseSnapshotId, deltaParentId, reusedMap, ct);
 
         // ext_stats / 云计数 / 声明行数统一从"沿链合并后的有效流水"派生（差异行本身不是全量）
         if (!EnsureEffectiveFiles(conn, snapshotId))
@@ -1921,9 +1971,9 @@ public sealed class SnapshotStore
             WHERE snapshot_id = {snapshotId}
             """);
 
-        tx.Commit();
+        CommitSnapshot(conn, tx, ct);
 
-        var pruned = PruneCore(conn, volumeId, DefaultKeep);
+        var pruned = ct.IsCancellationRequested ? [] : PruneCore(conn, volumeId, DefaultKeep);
 
         // 派生回读：供 GUI/CLI 展示的 ScanResult（TopN 与 ext 与库内行严格一致）
         var nodeByNewId = dirIds.ToDictionary(kv => kv.Value, kv => kv.Key);

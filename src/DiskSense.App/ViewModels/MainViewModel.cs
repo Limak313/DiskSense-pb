@@ -206,6 +206,7 @@ public sealed record SnapshotRowVM(
 public partial class MainViewModel : ObservableObject
 {
     private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _cleanupCts;
     private KnownPaths? _known;
     private SnapshotStore? _snapshotStore;
     // 空间地图：根节点用于「回到卷根」，焦点节点用于下钻；子节点表按路径索引便于命中下钻目标
@@ -570,11 +571,15 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedVolumeChanged(VolumeInfo? value) => _ = RefreshSnapshotHintAsync();
 
-    [RelayCommand]
+    private bool CanCancelScan() => (_scanCts ?? _cleanupCts) is { IsCancellationRequested: false };
+
+    [RelayCommand(CanExecute = nameof(CanCancelScan))]
     private void CancelScan()
     {
-        _scanCts?.Cancel();
-        StatusText = "正在取消…";
+        if (!CanCancelScan()) return;
+        StatusText = _cleanupCts is not null ? "正在停止清理…" : "正在取消…";
+        (_scanCts ?? _cleanupCts)!.Cancel();
+        CancelScanCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -588,7 +593,10 @@ public partial class MainViewModel : ObservableObject
     {
         if (SelectedVolume is null || IsBusy) return;
         IsBusy = true;
-        _scanCts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
+        _scanCts = cts;
+        var ct = cts.Token;
+        CancelScanCommand.NotifyCanExecuteChanged();
         Suggestions.Clear();
         CategoryRows.Clear();
         PersonalDirs.Clear();
@@ -610,7 +618,6 @@ public partial class MainViewModel : ObservableObject
         CleanSummary = "";
 
         var volume = SelectedVolume;
-        var cts = _scanCts;
         var settings = Services.AppSettings.Current;
         var scanOptions = new ScanOptions
         {
@@ -622,13 +629,18 @@ public partial class MainViewModel : ObservableObject
             ledgerRecords = [];
             scanOptions.FileSink = new FileRecordBuffer(ledgerRecords); // 增量基底资格要求流水
         }
+        bool scanProgressEnabled = true;
         var progress = new Progress<ScanProgress>(p =>
-            StatusText = $"扫描中: {SizeFormat.Count(p.DirsScanned)} 目录 / {SizeFormat.Count(p.FilesSeen)} 文件 / {SizeFormat.Human(p.LogicalBytesSeen)}");
-        // 检查点取在扫描开始前：扫描期间的变更下次会被重读（只多扫、不丢扫）
-        var usnCheckpoint = SnapshotStore.TryGetUsnCheckpoint(volume.Name);
+        {
+            if (scanProgressEnabled && _scanCts == cts && !ct.IsCancellationRequested)
+                StatusText = $"扫描中: {SizeFormat.Count(p.DirsScanned)} 目录 / {SizeFormat.Count(p.FilesSeen)} 文件 / {SizeFormat.Human(p.LogicalBytesSeen)}";
+        });
 
         try
         {
+            StatusText = "正在准备扫描…";
+            // 检查点取在扫描开始前，避免漏掉扫描过程中发生的变更。
+            var usnCheckpoint = await Task.Run(() => SnapshotStore.TryGetUsnCheckpoint(volume.Name), ct);
             SnapshotStore.SnapshotIncrementalResult? incrementalResult = null;
             string? snapshotIssue = null;
             if (!forceFull && settings.IncrementalRescan)
@@ -637,7 +649,8 @@ public partial class MainViewModel : ObservableObject
                 try
                 {
                     var attempt = await Task.Run(() =>
-                        store.TryIncrementalRescanDetailed(volume.Name, scanOptions, cts.Token, progress));
+                        store.TryIncrementalRescanDetailed(volume.Name, scanOptions, ct, progress), ct);
+                    ct.ThrowIfCancellationRequested();
                     incrementalResult = attempt.Result;
                     if (incrementalResult is null)
                     {
@@ -652,7 +665,9 @@ public partial class MainViewModel : ObservableObject
                 }
             }
             var result = incrementalResult?.Result
-                ?? await Task.Run(() => new Scanner().Scan(volume.Name, scanOptions, cts.Token, progress));
+                ?? await Task.Run(() => new Scanner().Scan(volume.Name, scanOptions, ct, progress), ct);
+            scanProgressEnabled = false;
+            ct.ThrowIfCancellationRequested();
             var incremental = incrementalResult is not null;
             var compatibleIncremental = incrementalResult?.Diagnostics?.UsnMode == "compat";
 
@@ -666,10 +681,13 @@ public partial class MainViewModel : ObservableObject
                           (result.WasCancelled ? "［已取消］" : "");
 
             // 后台只构建纯数据，回 UI 线程后再填充 ObservableCollection（CollectionView 不允许跨线程改源）
-            var reportData = await Task.Run(() => BuildReportData(result, _known!));
+            StatusText = "正在生成空间分析…";
+            var reportData = await Task.Run(() => BuildReportData(result, _known!, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            StatusText = "正在核查清理建议…";
+            var suggestions = await Task.Run(() => BuildSuggestionsData(ct), ct);
+            ct.ThrowIfCancellationRequested();
             ApplyReportData(reportData);
-
-            var suggestions = await Task.Run(() => BuildSuggestionsData());
             ApplySuggestions(suggestions);
 
             StatusText = result.WasCancelled
@@ -679,6 +697,7 @@ public partial class MainViewModel : ObservableObject
             if (incremental)
             {
                 await RefreshSnapshotHintAsync(); // 增量已在 TryIncrementalRescan 内落库
+                ct.ThrowIfCancellationRequested();
                 await RefreshSnapshotsAsync();
             }
             else if (snapshotIssue is not null)
@@ -687,8 +706,9 @@ public partial class MainViewModel : ObservableObject
             }
             else
             {
-                await SaveSnapshotAsync(result, scanOptions, ledgerRecords, usnCheckpoint);
+                await SaveSnapshotAsync(result, scanOptions, ledgerRecords, usnCheckpoint, ct);
             }
+            ct.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
@@ -701,24 +721,31 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            _scanCts = null;
+            CancelScanCommand.NotifyCanExecuteChanged();
             IsBusy = false;
         }
     }
 
     /// <summary>扫描成功后按设置自动保存快照（可牺牲的缓存，失败仅记日志不打断主流程）。</summary>
     private async Task SaveSnapshotAsync(ScanResult result, ScanOptions options, List<FileRecord>? ledgerRecords,
-        UsnCheckpoint? usnCheckpoint)
+        UsnCheckpoint? usnCheckpoint, CancellationToken ct)
     {
         if (!Services.AppSettings.Current.AutoSnapshot || result.WasCancelled) return;
         try
         {
+            StatusText = "正在保存快照…";
             var store = _snapshotStore ??= new SnapshotStore();
-            var info = await Task.Run(() => store.Save(result, options, ledgerRecords, SnapshotSavePolicy.Auto, usnCheckpoint));
-            if (info.Deduped)
-                StatusText += $"（10 分钟内已有同内容快照 #{info.SnapshotId}，没重复写库）";
+            var info = await Task.Run(() => store.Save(result, options, ledgerRecords, SnapshotSavePolicy.Auto, usnCheckpoint, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            StatusText = info.Deduped
+                ? $"扫描完成（已有同内容快照 #{info.SnapshotId}）"
+                : $"扫描完成，快照 #{info.SnapshotId} 已保存";
             await RefreshSnapshotHintAsync();
+            ct.ThrowIfCancellationRequested();
             await RefreshSnapshotsAsync();
         }
+        catch (OperationCanceledException) { throw; }
         catch (SnapshotSchemaException ex)
         {
             ShowSnapshotUnavailable(ex.Message);
@@ -992,9 +1019,9 @@ public partial class MainViewModel : ObservableObject
         IReadOnlyList<TreemapCell> TreemapCells,
         IReadOnlyDictionary<string, DirNode> TreemapChildren);
 
-    private static ReportData BuildReportData(ScanResult result, KnownPaths known)
+    private static ReportData BuildReportData(ScanResult result, KnownPaths known, CancellationToken ct = default)
     {
-        var report = ClassificationReport.Build(result, known);
+        var report = ClassificationReport.Build(result, known, ct: ct);
         long total = Math.Max(result.TotalAllocated, 1);
 
         var rows = new List<CategoryRow>();
@@ -1008,6 +1035,7 @@ public partial class MainViewModel : ObservableObject
                 Math.Clamp(320.0 * s.AllocatedSize / total, 0, 320)));
         }
 
+        ct.ThrowIfCancellationRequested();
         var frame = BuildTreemapFrame(result.Root, known);
         return new ReportData(
             rows,
@@ -1142,15 +1170,16 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private List<SuggestionVM> BuildSuggestionsData()
+    private List<SuggestionVM> BuildSuggestionsData(CancellationToken ct = default)
     {
         var rulesDir = Path.Combine(AppContext.BaseDirectory, "rules");
         var rules = RuleEngine.LoadFromDirectory(rulesDir);
-        var evals = RuleEngine.EvaluateAll(rules.Where(r => r.Risk != RiskLevel.Advanced));
+        var evals = RuleEngine.EvaluateAll(rules.Where(r => r.Risk != RiskLevel.Advanced), ct);
 
         var list = new List<SuggestionVM>();
         foreach (var ev in evals.OrderByDescending(e => e.TotalBytes))
         {
+            ct.ThrowIfCancellationRequested();
             var svm = new SuggestionVM { Evaluation = ev };
             svm.IsChosen = svm.Executable && ev.Rule.CanIncludeInSafeBatch;
             if (ev.Rule.PerFile)
@@ -1255,6 +1284,10 @@ public partial class MainViewModel : ObservableObject
         if (confirmed.Count == 0) return;
 
         IsBusy = true;
+        using var cleanup = new CancellationTokenSource();
+        _cleanupCts = cleanup;
+        var ct = cleanup.Token;
+        CancelScanCommand.NotifyCanExecuteChanged();
         _failedGroups.Clear();
         HasCleanupFailures = false;
         HasAnyCleanupFailure = false;
@@ -1267,16 +1300,28 @@ public partial class MainViewModel : ObservableObject
         var logs = new List<string>();
         var auditErrors = new List<string>();
         var failures = new List<CleanupItemResult>(); // 失败明细，用来在结果里说清原因
+        bool recycleBinIncomplete = false;
+        string completion = "清理完成";
         try
         {
             var freeBefore = await Task.Run(VolumeFreeSpace.Capture);
             foreach (var (s, onlyPaths) in confirmed)
             {
-                StatusText = $"正在清理: {s.Title}…";
+                if (ct.IsCancellationRequested) break;
+                var emptyingBin = s.Rule.Kind == RuleAction.EmptyRecycleBin;
+                StatusText = emptyingBin ? "正在检查 Windows 回收站…" : $"正在清理: {s.Title}…";
+                IProgress<string> binProgress = new Progress<string>(message =>
+                {
+                    if (ReferenceEquals(_cleanupCts, cleanup) && !ct.IsCancellationRequested &&
+                        StatusText == "正在检查 Windows 回收站…")
+                        StatusText = message;
+                });
                 try
                 {
+                    // 普通规则执行完并写入审计后再停止。清空回收站的独立进程可立即终止。
                     var report = await Task.Run(() =>
-                        CleanupService.ExecuteRule(s.Rule, forcePermanent: false, CancellationToken.None,
+                        CleanupService.ExecuteRule(s.Rule, forcePermanent: false,
+                            emptyingBin ? ct : CancellationToken.None, emptyingBin ? binProgress.Report : null,
                             onlyPaths: onlyPaths));
                     ok += report.OkCount;
                     fail += report.FailCount;
@@ -1285,9 +1330,11 @@ public partial class MainViewModel : ObservableObject
                     RememberRetryable(s.Rule, report.Items);
                     if (!string.IsNullOrEmpty(report.LogFile)) logs.Add(report.LogFile);
                     if (!string.IsNullOrEmpty(report.LogError)) auditErrors.Add(report.LogError);
+                    recycleBinIncomplete = emptyingBin && !report.OverallOk;
                 }
                 catch (OperationCanceledException)
                 {
+                    if (ct.IsCancellationRequested) break;
                     StatusText = $"已跳过（{s.Title}）";
                 }
                 catch (Exception ex)
@@ -1298,23 +1345,30 @@ public partial class MainViewModel : ObservableObject
                         Path = s.Title,
                         Ok = false,
                         Error = ex.Message,
-                        FailureKind = CleanupFailureKind.Other,
+                        FailureKind = emptyingBin ? CleanupFailureKind.RecycleBinIncomplete : CleanupFailureKind.Other,
                     });
                     StatusText = $"{s.Title} 失败: {ex.Message}";
+                    recycleBinIncomplete = emptyingBin;
                 }
+                if (recycleBinIncomplete) break;
             }
             spaceChange = VolumeFreeSpace.DescribeChange(freeBefore, await Task.Run(VolumeFreeSpace.Capture));
-            StatusText = "清理完成";
-            await RefreshSuggestionsAfterCleanupAsync();
+            completion = ct.IsCancellationRequested ? "清理已停止" :
+                recycleBinIncomplete ? "清空回收站未完成，已停止本次清理" : "清理完成";
+            StatusText = completion;
+            if (!ct.IsCancellationRequested && !recycleBinIncomplete)
+                await RefreshSuggestionsAfterCleanupAsync();
         }
         finally
         {
+            _cleanupCts = null;
+            CancelScanCommand.NotifyCanExecuteChanged();
             UpdateRetryState(failures);
             ShowFailures(failures);
             IsBusy = false;
         }
 
-        ShowCleanupResult("清理完成", ok, fail, totals, spaceChange, failures, logs, auditErrors);
+        ShowCleanupResult(completion, ok, fail, totals, spaceChange, failures, logs, auditErrors);
     }
 
     private static bool ConfirmEmptyRecycleBin(bool alongsideOtherRules)
@@ -1329,7 +1383,7 @@ public partial class MainViewModel : ObservableObject
     {
         try
         {
-            ApplySuggestions(await Task.Run(BuildSuggestionsData));
+            ApplySuggestions(await Task.Run(() => BuildSuggestionsData()));
         }
         catch (Exception ex)
         {
@@ -1419,7 +1473,9 @@ public partial class MainViewModel : ObservableObject
             CleanupFailures.Add(new CleanupFailureRowVM(
                 f.Path,
                 Shorten(f.Path),
-                CleanupFailure.Describe(f.FailureKind),
+                f.FailureKind == CleanupFailureKind.RecycleBinIncomplete && f.Error is not null
+                    ? f.Error
+                    : CleanupFailure.Describe(f.FailureKind),
                 f.Bytes > 0 ? SizeFormat.Human(f.Bytes) : "—",
                 CanRetryFailure(f)));
         }

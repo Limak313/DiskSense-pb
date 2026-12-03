@@ -8,6 +8,7 @@
     <!-- 测试需要钉死增量初筛的决策表（ScreenBaseDir/ShouldEnumerate），故开放 internal -->
     <InternalsVisibleTo Include="DiskSense.Core.Tests" />
     <InternalsVisibleTo Include="DiskSense.ElevatedHelper" />
+    <InternalsVisibleTo Include="disksense" />
     <EmbeddedResource Include="..\..\rules\safe.yaml" LogicalName="DiskSense.BuiltIn.safe.yaml" />
     <EmbeddedResource Include="..\..\rules\cautious.yaml" LogicalName="DiskSense.BuiltIn.cautious.yaml" />
   </ItemGroup>

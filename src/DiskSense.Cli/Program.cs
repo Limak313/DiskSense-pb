@@ -19,6 +19,8 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         try
         {
+            if (args is [RecycleBinOperation.WorkerArgument])
+                return RecycleBinOperation.RunWorkerAsync().GetAwaiter().GetResult();
             if (args.Length == 0)
                 return PrintHelp();
 
@@ -187,6 +189,8 @@ internal static class Program
             result = scanner.Scan(target, options, cts.Token);
         }
 
+        if (result.WasCancelled || cts.IsCancellationRequested) return 1;
+
         if (save && !SnapshotStore.IsVolumeRoot(target))
         {
             // 子目录扫描落库会被当成整卷快照、还参与每卷保留策略，会把整卷快照挤掉
@@ -199,7 +203,7 @@ internal static class Program
             try
             {
                 var info = new SnapshotStore().Save(result, options, ledger ? ledgerRecords : null,
-                    SnapshotSavePolicy.Auto, usnCheckpoint);
+                    SnapshotSavePolicy.Auto, usnCheckpoint, cts.Token);
                 if (!quiet)
                 {
                     if (info.Deduped)
@@ -213,6 +217,11 @@ internal static class Program
                             + $"；剩余保留策略每卷 {SnapshotStore.DefaultKeep} 份）");
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                if (!quiet) Console.WriteLine("已取消。");
+                return 1;
             }
             catch (Exception ex)
             {
@@ -747,6 +756,8 @@ internal static class Program
             }
 
             PrintReport(report, rule.EffectiveAction(forcePermanent));
+            if (rule.Kind == RuleAction.EmptyRecycleBin && !report.OverallOk)
+                return 1;
         }
         if (freeBefore is not null)
             Console.WriteLine(VolumeFreeSpace.DescribeChange(freeBefore, VolumeFreeSpace.Capture()));

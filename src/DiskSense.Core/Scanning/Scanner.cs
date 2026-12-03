@@ -103,10 +103,10 @@ public sealed class Scanner
 
         void ProcessDir(string fsPath, DirNode node)
         {
-            ct.ThrowIfCancellationRequested();
             try
             {
-                var (ok, entries) = EnumerateDirectory(fsPath);
+                ct.ThrowIfCancellationRequested();
+                var (ok, entries) = EnumerateDirectory(fsPath, ct);
                 if (!ok)
                 {
                     node.IsInaccessible = true;
@@ -116,6 +116,7 @@ public sealed class Scanner
                 {
                     foreach (var entry in entries)
                     {
+                        ct.ThrowIfCancellationRequested();
                         if ((entry.Attributes & FileAttributes.Directory) != 0)
                         {
                             bool isReparse = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
@@ -189,24 +190,29 @@ public sealed class Scanner
             }
         }
 
-        void Worker()
+        async Task Worker()
         {
-            while (true)
+            while (await queue.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
             {
+                ct.ThrowIfCancellationRequested();
                 if (queue.Reader.TryRead(out var fsPath))
                 {
                     if (nodesByFsPath.TryGetValue(fsPath, out var node))
                         ProcessDir(fsPath, node);
-                    continue;
                 }
-                if (queue.Reader.Completion.IsCompleted)
-                    return;
-                Thread.Sleep(1);
             }
         }
 
         var workers = Enumerable.Range(0, options.MaxWorkers)
-            .Select(_ => Task.Run((Action)Worker, ct))
+            .Select(_ => Task.Run(async () =>
+            {
+                try { await Worker().ConfigureAwait(false); }
+                catch
+                {
+                    queue.Writer.TryComplete();
+                    throw;
+                }
+            }, ct))
             .ToArray();
 
         try
@@ -216,16 +222,6 @@ public sealed class Scanner
         catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is OperationCanceledException))
         {
             cancelled = true;
-            queue.Writer.TryComplete();
-            try
-            {
-                // 等其余线程退出；它们也可能因取消而失败，忽略即可
-                Task.WaitAll(workers.Where(w => !w.IsCompleted).ToArray());
-            }
-            catch
-            {
-                // 已在取消路径上，无需处理
-            }
         }
 
         Aggregate(nodes);
@@ -251,7 +247,7 @@ public sealed class Scanner
             InaccessibleCount = Volatile.Read(ref inaccessible),
             ReparseCount = Volatile.Read(ref reparseCount),
             CloudFileCount = Volatile.Read(ref cloudCount),
-            WasCancelled = cancelled,
+            WasCancelled = cancelled || ct.IsCancellationRequested,
         };
     }
 
@@ -289,7 +285,7 @@ public sealed class Scanner
     /// （调用方按“不可访问”处理，与全量扫描的异常映射一致）。
     /// 注意：OperationCanceledException 不在此捕获，保持取消传播。
     /// </summary>
-    internal static (bool Ok, List<ScanEntry> Entries) EnumerateDirectory(string fsPath)
+    internal static (bool Ok, List<ScanEntry> Entries) EnumerateDirectory(string fsPath, CancellationToken ct = default)
     {
         try
         {
@@ -307,6 +303,7 @@ public sealed class Scanner
                              e.FileName.ToString(), e.Attributes, e.Length, e.LastWriteTimeUtc.UtcDateTime),
                          enumOptions))
             {
+                ct.ThrowIfCancellationRequested();
                 entries.Add(e);
             }
             return (true, entries);
